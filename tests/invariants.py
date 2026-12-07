@@ -44,7 +44,7 @@ def grid(penalty=None, models=FULL["models"], gpus=FULL["gpus"], nodes=FULL["nod
                 for k in ks:
                     for stock in stocks:
                         yield FeasConfig(target_c_rl=2.5e25, model=MODELS[m], gpu=gpu,
-                                         gpus_per_node=node, sync_interval=k, stock_gpus=stock,
+                                         gpus_per_node=node, k_broadcast=k, stock_gpus=stock,
                                          penalty=penalty)
 
 
@@ -52,7 +52,7 @@ def check(cfg, wd):
     """Every invariant at one operating point; returns the failures (empty = pass)."""
     fails = []
     ev = evaluate(cfg, wd * DAY)
-    tag = (f"{cfg.model.name} {cfg.gpu} node={cfg.gpus_per_node} k={cfg.sync_interval:g} "
+    tag = (f"{cfg.model.name} {cfg.gpu} node={cfg.gpus_per_node} k_bc={cfg.k_broadcast:g} "
            f"stock={cfg.stock_gpus} {wd}d")
     if ev["gpus"] > cfg.stock_gpus:
         fails.append(f"{tag}: allocated {ev['gpus']:,} > stock {cfg.stock_gpus:,}")

@@ -8,8 +8,8 @@ departs from it, and the register of known gaps. The equations themselves are in
 
 | Spec item (working doc §Appendix B) | Where | Status |
 |---|---|---|
-| `T_step = max(T_rollout+T_verify, T_update, T_broadcast)` async | `model.simulate` | ✅ when `algo.sync_interval >= 1` |
-| serial (sum) when on-policy | `model.simulate` | ✅ when `sync_interval = 0`; solver partitions the budget to match |
+| `T_step = max(T_rollout+T_verify, T_update, T_broadcast)` async | `model.simulate` | ✅ when `algo.k_broadcast >= 1` |
+| serial (sum) when on-policy | `model.simulate` | ✅ when `k_broadcast = 0`; solver partitions the budget to match |
 | `N_steps = ceil(N_prompts/batch) · epochs` | `model.n_steps` | ✅ (`n_steps_override` wins) |
 | `C_update = (3+recomp_act+recomp_old)(C_layers + C_attn)` | `model.training_compute` | ✅ |
 | `C_layers = 2·P_active·tok_batch` | `model.training_compute` | ✅ |
@@ -23,7 +23,8 @@ departs from it, and the register of known gaps. The equations themselves are in
 | `T_rollout = (…)·n_microbatches·ω` | `model.rollout_terms` | ✅ (see deviation 1); ω enters as `ω·B` sequences in the waves, so oversampling fills spare groups in parallel rather than multiplying time |
 | `T_verify` rule- and model-based | `model.verify_time` | ✅ |
 | `T_broadcast = vol/bw + latency` | `model.broadcast_time` | ✅ one-directional (Rahman's has ×2) |
-| Policy age (= `sync_interval`) | `model.simulate` | ✅ reported as `policy_age`; **not wired into `N_steps`** |
+| Policy age (= max lag `k_broadcast + k_rollout - 1`) | `model.simulate`, `AlgoSpec.max_lag` | ✅ reported as `policy_age`; **not wired into `N_steps`** |
+| Rollout pipelining `k_rollout` (batches in generation at once) | `model.rollout_terms` | ✅ `k_rollout x ω·B` sequences in flight, `T_rollout ÷ k_rollout`; `solver.best_lag_split` splits a max-lag budget |
 | Mode: target time/FLOP → required nodes | `feasibility.min_cluster` | ✅ |
 | Mode: optimal trainer:inference split | `feasibility.optimal_split` | ✅ derived exactly (no preset fraction grid) |
 | Inference tensor parallelism across nodes | `model.rollout_terms`, `HWSpec.inf_tp` | ✅ serving group of `inf_tp` nodes, one weight copy |
@@ -58,10 +59,10 @@ departs from it, and the register of known gaps. The equations themselves are in
 |---|---|---|
 | A-i | Single-turn only | Multi-turn agentic effective context (measured ~2k–123k median across four environments) not represented |
 | A-ii | `penalty_para = 1.0`; no intra-group FSDP communication | Trainer optimistic at high FSDP shard degree — the residual in the AReaL 14B/32B rows. Rahman's penalties (`PenaltySpec`) do **not** close it: they charge sync *between* replicas and pipeline handoffs, not FSDP traffic *within* one shard group |
-| A-iii | No Rahman η / DiLoCo outer loop | `sync_interval` k ≥ 2 amortises the broadcast over k steps (per-step cost ÷ k), but its convergence cost is not charged (see A-vi), so large k reads as a free win. At the default k = 1 weights are broadcast every step |
+| A-iii | No Rahman η / DiLoCo outer loop | `k_broadcast` ≥ 2 amortises the broadcast over that many steps and `k_rollout` ≥ 2 pipelines generation, but the convergence cost of the extra lag is not charged (see A-vi), so a large lag budget reads as a free win. The gradient all-reduce (H = 1) is amortised by neither, so it becomes the next wall (~87 s/step at 150x). At the defaults (both 1) weights are broadcast every step and batches are not pipelined |
 | A-iv | Inference limited to ONE serving group | A group is `inf_tp` tensor-parallel nodes (`inf_tp_max=1` ⇒ a single node). TP collectives (per-layer AllReduce; AllToAll once KV shards past `n_kv_heads`) are **not** charged — `inf_tp_max` stands in for what the fabric sustains |
 | A-v | Trainer all-reduce is a plain ring over one link | With `train_distributed` (default) the 128-GPU trainer nodes sit at separate sites and all-reduce gradients every step (H = 1) over the WAN at `grad_compression` (150x, Rahman): 87 s at 1 Gbps, below the broadcast; it would bind below ~32x (810 s at 16x). No hierarchical/topology-aware reduction, gradient sparsity beyond `compression`, or overlap with backward beyond `max(T_comp, T_sync)`. Under-cap (16-GPU, pipelined) trainers are representable but not admitted by the solver |
-| A-vi | Staleness quality penalty is a diagnostic | `policy_age` reports the configured `k`; its sample-efficiency cost is not wired into `N_steps` (would create a fixed point) |
+| A-vi | Staleness quality penalty is a diagnostic | `policy_age` reports the max lag `k_broadcast + k_rollout - 1`; its sample-efficiency cost is not wired into `N_steps` (would create a fixed point) |
 | A-vii | Stage times use the MEAN response length; heterogeneous hardware only via lumped `capacity_mult` | Assumes continuous batching keeps every slot full across step boundaries. In the single-wave regime (the decentralised ceiling) the last sequence to finish is near `R_max`, not `R`, so the rollout floor is optimistic by up to `R_max/R` (2x at the defaults). Hardware fail-slow tails are coded (`PenaltySpec.inf_mode`, async by default); the response-length tail is not |
 | A-viii | Facility power factor is a **flat constant** | `FACILITY_POWER = SERVER_OVERHEAD (1.96) x PUE (1.2)` multiplies board TDP in `node_gpus_power_cap`/`sites_power`, so every power figure is draw at the meter. One number stands in for host/network/conversion/cooling across every GPU family and site design |
 | A-ix | `stock_gpus` counts **physical chips** | Not renormalised to H100-equivalents when `gpu` changes, so cross-family sweeps compare fixed chip counts, not fixed compute |

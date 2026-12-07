@@ -27,7 +27,8 @@ Units throughout: time in **seconds**, memory and traffic in **bytes**, compute 
 | `G` | Responses per prompt (group size) | `responses_per_prompt` |
 | `B` | Rollout batch = `prompts_per_batch * G` | `size_batch` |
 | `ω` | Oversampling ratio (rollouts generated / rollouts trained on) | `oversample_ratio()` |
-| `k` | Off-policy degree (staleness) | `sync_interval` |
+| `k_b`, `k_r` | Broadcast interval (steps between weight syncs; 0 = on-policy); rollout pipelining depth (batches in generation at once) | `k_broadcast`, `k_rollout` |
+| `k` | Max policy lag of a trained token, `k = k_b + k_r - 1` | `AlgoSpec.max_lag` |
 | `b_x` | Bytes per element for `x` (weights, grads, optimiser, KV) | `b_*` |
 | `n_train`, `n_inf` | Trainer / inference **node** counts | `train_hw.n_nodes`, `inf_hw.n_nodes` |
 | `g_train`, `g_inf` | GPUs per trainer / inference node | `gpus_per_node` |
@@ -40,16 +41,19 @@ Units throughout: time in **seconds**, memory and traffic in **bytes**, compute 
 ## 1. Net
 
 ```
-T_step  = max(T_rollout + T_verify, T_update, T_broadcast)        k >= 1  (off-policy, overlapped)
-T_step  = T_rollout + T_verify + T_update + T_broadcast           k = 0   (on-policy, serial)
+T_step  = max(T_rollout + T_verify, T_update, T_broadcast)        k_b >= 1  (off-policy, overlapped)
+T_step  = T_rollout + T_verify + T_update + T_broadcast           k_b = 0   (on-policy, serial)
 T_total = N_steps * T_step
 ```
-- Bottleneck = the stage with the largest time. At `k = 0` it is still reported, but every stage adds.
+- Bottleneck = the stage with the largest time. At `k_b = 0` it is still reported, but every stage adds.
 - `N_steps` comes from the dataset when simulating a published run:
   `N_steps = ceil(N_prompts / prompts_per_batch) * N_epochs`. In the feasibility study it comes from
   the compute budget instead: `N_steps = C_RL / C_step` (§7).
-- Policy age = `k` steps. Its sample-efficiency cost is **not** modelled, so a larger `k` only ever
-  helps (gap A-vi).
+- Policy age = the max lag `k = k_b + k_r - 1` steps: a response starts on weights up to `k_b - 1` steps
+  old and is trained `k_r` steps after it starts. This is the quantity papers bound (AReaL's staleness
+  `η`, prime-rl's `max_staleness`). Its sample-efficiency cost is **not** modelled, so a larger `k` only
+  ever helps (gap A-vi). `solver.best_lag_split(cfg, k)` tries every `(k_r, k_b)` with that lag and keeps
+  the fastest step.
 
 ## 2. Updates / training
 
@@ -131,6 +135,11 @@ active_groups  = min(n_groups, ceil(B_gen))
 n_waves        = ceil(B_gen / (seq-parallel * active_groups))
 seqs_per_wave  = B_gen / (active_groups * n_waves)             (mean fill, not seq-parallel)
 ```
+- With rollout pipelining, `k_r` batches are in generation at once, so `B_gen` above becomes
+  `k_r * ω * B` (sequences in flight) and `T_rollout` (below) is divided by `k_r`: the waves generate
+  `k_r` batches, and one completes every `1/k_r` of that time. While `seqs_per_wave` stays under
+  `seq-parallel` this is nearly free (only the KV reads grow); once it is full, `n_waves` grows with
+  `k_r` and the gain cancels unless the pool grows.
 - Spare groups run a wave at lower occupancy rather than idle; the floor is one sequence per group,
   because splitting a sequence across groups is `tp`'s job. So once `n_groups >= B_gen`, extra
   inference hardware does nothing.
@@ -176,7 +185,7 @@ T_env         = environment latency per wave
 
 **Rollout.**
 ```
-T_rollout        = (T_decode + T_inf-attention + T_prefill + T_env) * n_waves
+T_rollout        = (T_decode + T_inf-attention + T_prefill + T_env) * n_waves / k_r
 C_rollout_total  = (C_prefill + C_decode) * B * ω
 ```
 - `ω` enters time through `B_gen`, so it costs time only once the extra sequences overflow the
@@ -198,11 +207,11 @@ Model-based: C_verify = 2 * P_verifier * tok_batch * ω
 
 ```
 Vol_broadcast = b_weights_inf * P_total / compression
-T_broadcast   = (Vol_broadcast / bandwidth_net + latency) / max(k, 1)
+T_broadcast   = (Vol_broadcast / bandwidth_net + latency) / max(k_b, 1)
     bandwidth_net = link_Mbps * 1e6 / 8
 ```
-- `k = 0` and `k = 1` both broadcast every step; `k >= 2` broadcasts once every `k` steps, so its
-  per-step cost is `1/k` of a full sync.
+- `k_b = 0` and `k_b = 1` both broadcast every step; `k_b >= 2` broadcasts once every `k_b` steps, so
+  its per-step cost is `1/k_b` of a full sync. Rollout pipelining (`k_r`) does not change it.
 
 **Trainer all-reduce** (`train_distributed`, the default). Trainer nodes sit at separate sites, so every
 step the replicas average their gradients over the same link as the broadcast:
@@ -212,7 +221,7 @@ T_sync = 2 * b_grads * P_total / grad_compression / bandwidth_net + latency    (
 - `grad_compression = 150` (Rahman's default: 4-bit + top-k sparsification with error feedback;
   Covenant-72B ran 146x). The broadcast keeps its own `compression` (16x).
 - Sent and received (the factor 2), and paid **every step**: `H = 1`, and unlike the broadcast it is
-  not amortised by `k`. It binds only if `grad_compression < 2 * compression / k`: at 150x vs 16x it
+  not amortised by `k_b` or `k_r`. It binds only if `grad_compression < 2 * compression / k_b`: at 150x vs 16x it
   is ~0.21x the broadcast (87 s vs 406 s for Llama-405B at 1 Gbps), so the broadcast stays the wall.
   At 16x it would be 810 s, halving the ceiling.
 - Overlapped with compute, hence `T_update = max(T_comp, T_sync)`. More trainer nodes cannot shorten

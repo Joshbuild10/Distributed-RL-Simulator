@@ -17,7 +17,7 @@ import threading
 
 import pandas as pd
 
-from feasibility import (evaluate, max_compute_operating_point, steps_and_c_rl,
+from feasibility import (evaluate, max_compute_operating_point, steps_and_c_rl, best_lag_split, with_cfg,
                          required_bcast_mbps)
 from . import cache
 from .spec import fmt_duration
@@ -89,7 +89,27 @@ def min_gpus(cfg, window_d):
 
 def max_compute(cfg, stock, window_d):
     """Max RL compute a stock can spend in window_d at its fastest split, net of failure downtime."""
-    op = cached(max_compute_operating_point, cfg, stock)
+    return _max_compute_row(cached(max_compute_operating_point, cfg, stock), window_d)
+
+
+def _best_lag(cfg, max_lag):
+    return best_lag_split(cfg, max_lag)
+
+
+def max_compute_lag(cfg, stock, window_d, max_lag):
+    """max_compute with a max policy-lag budget, spent at its best (k_rollout, k_broadcast) split
+    (feasibility.best_lag_split). max_lag = 0 is on-policy: serial stages, no pipelining."""
+    if max_lag == 0:
+        row = max_compute(with_cfg(cfg, k_broadcast=0, k_rollout=1), stock, window_d)
+        return {**row, "k_rollout": 1, "k_broadcast": 0}
+    best = cached(_best_lag, with_cfg(cfg, stock_gpus=stock), max_lag)
+    if best is None:
+        return {**_plot(note="no-fit"), "status": "nofit"}
+    return {**_max_compute_row(best["result"], window_d), "k_rollout": best["k_rollout"],
+            "k_broadcast": best["k_broadcast"]}
+
+
+def _max_compute_row(op, window_d):
     if op is None:
         return {**_plot(note="no-fit"), "status": "nofit"}
     steps, c_rl = steps_and_c_rl(op, window_d * DAY)

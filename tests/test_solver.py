@@ -11,7 +11,7 @@ PENALTIES = {"off": None, "async": PenaltySpec(enabled=True), "relay": PenaltySp
 
 
 @pytest.mark.parametrize("cfg,wd", QUICK, ids=lambda v: None if isinstance(v, int) else
-                         f"{v.model.name}-{v.gpu}-n{v.gpus_per_node}-k{v.sync_interval:g}-s{v.stock_gpus}")
+                         f"{v.model.name}-{v.gpu}-n{v.gpus_per_node}-k{v.k_broadcast:g}-s{v.stock_gpus}")
 def test_invariants_quick(cfg, wd):
     assert inv.check(cfg, wd) == []
 

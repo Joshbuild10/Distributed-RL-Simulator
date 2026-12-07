@@ -25,7 +25,9 @@ class FeasConfig:
                                         #   same link as the broadcast. False = co-located (sync free)
     grad_compression: float = 150.0     # Gradient compression on that all-reduce: Rahman's default (4-bit + top-k
                                         #   sparsification with error feedback; Covenant-72B ran 146x)
-    sync_interval: float = 1            # Off-policy staleness degree k
+    k_broadcast: float = 1              # Weights reach inference every k_broadcast steps (0 = on-policy, serial stages)
+    k_rollout: float = 1                # Rollout pipelining depth (batches in generation at once).
+                                        #   Max policy lag = k_broadcast + k_rollout - 1; see solver.best_lag_split
     inf_tp_max: int = 1                 # Largest tensor-parallel serving group the fabric allows (nodes/group).
 
     # RL run config (per-step compute)
@@ -92,7 +94,8 @@ class FeasConfig:
             algo=AlgoSpec(b_optimiser=self.b_optimiser, recomp_act=1, recomp_old=0, opt_steps=1,
                           compression_ratio=self.compression,
                           grad_compression=self.grad_compression if self.train_distributed else 1.0,
-                          sync_interval=self.sync_interval,   # k>=1 => overlapped (max); k=0 => serial (sum)
+                          k_broadcast=self.k_broadcast,       # >=1 => overlapped (max); 0 => serial (sum)
+                          k_rollout=self.k_rollout,
                           b_weights_inf=self.b_weights_inf, b_kv=self.b_kv,
                           act_site_parallel=True),   # replica node: activation SP-sharded within the node
             train_hw=HWSpec("trainer", n_nodes=n_train_nodes, gpus_per_node=train_node,
@@ -129,8 +132,8 @@ def config_lines(cfg):
         f"wan_mbps: {cfg.wan_mbps:g}",
         f"compression: {cfg.compression:g}x",
         f"trainer: {f'distributed -- gradient all-reduce every step over the same link at {cfg.grad_compression:g}x' if cfg.train_distributed else 'co-located (gradient sync free)'}",
-        f"sync_interval (off-policy k): {cfg.sync_interval:g} "
-        f"({'on-policy, serial/sum' if cfg.sync_interval < 1 else f'{cfg.sync_interval:g}-step off-policy, overlapped/max, broadcast /{max(cfg.sync_interval,1):g}'})",
+        f"staleness: k_broadcast {cfg.k_broadcast:g}, k_rollout {cfg.k_rollout:g} "
+        f"({'on-policy, serial/sum' if cfg.k_broadcast < 1 else f'max lag {cfg.k_broadcast + cfg.k_rollout - 1:g} steps, overlapped/max, broadcast /{cfg.k_broadcast:g}, rollout /{cfg.k_rollout:g}'})",
         f"batch: {cfg.prompts_per_batch} prompts x {cfg.responses_per_prompt} responses "
         f"= {cfg.prompts_per_batch * cfg.responses_per_prompt:,} rollouts/step",
         f"prompt_len: {cfg.prompt_len:,} tok",

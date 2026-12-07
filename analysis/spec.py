@@ -8,6 +8,7 @@ Kinds and the columns they read:
     tornado    x (lever) -> lo, hi (wall-clock ratios to the base case)
     multiples  x (panel) -> predicted, published, optional lo/hi whisker on predicted
     hbars      x (row) -> value, optional lo/hi whisker
+    lines      x (numeric, log axis), series -> value; `guides` dashed reference curves, `marks` labelled points
 """
 import math
 from dataclasses import dataclass
@@ -37,6 +38,8 @@ class Fig:
     caption: str = ""
     section: str = ""
     height: float = 0.0                      # inches; 0 = the kind's default
+    guides: tuple = ()                       # lines: ((label, ((x, y), ...)), ...) dashed curves, named in the legend
+    marks: tuple = ()                        # lines: ((label, x, y), ...) circled, labelled points
 
     def categories(self):
         col = self.data[self.x]

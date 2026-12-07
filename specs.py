@@ -190,15 +190,34 @@ class AlgoSpec:
     
     compression_ratio: float = 1.0      # Weight compression factor
     grad_compression: float = 1.0       # Gradient compression on the trainer all-reduce
-    sync_interval: float = 1.0          # Off-policy staleness degree k. Affects how stages and the per-step broadcast time:
-                                        #   k=0  ON-POLICY: Rollout, update and broadcast run serialy, so t_step = sum(stages); broadcast full.
-                                        #   k=1  One-step OFF-POLICY. Update and broadcast overlap generation. So t_step = max(stages); broadcast full        hidden behind the step.
-                                        #   k>=2 k-step off-policy: weights are broadcast once every k steps, so the per-step broadcast cost is 1/k of a full sync.
+    # Off-policy staleness, in training steps. Two mechanisms share one lag budget (see max_lag):
+    k_broadcast: float = 1.0            # Weights reach the inference pool once every k_broadcast steps.
+                                        #   0    ON-POLICY: rollout, update and broadcast run serially, t_step = sum(stages).
+                                        #   1    One-step off-policy: update and broadcast overlap generation, t_step = max(stages).
+                                        #   >=2  The per-step broadcast cost is 1/k_broadcast of a full sync.
+    k_rollout: float = 1.0              # Rollout pipelining depth: k_rollout batches are in generation at once, each on the
+                                        #   policy version it started with and finished k_rollout steps later. A batch still
+                                        #   takes the full generation time, but one completes every 1/k_rollout of it, at the
+                                        #   cost of k_rollout x the sequences in flight (KV memory, then inference nodes).
+                                        #   Needs an off-policy step (k_broadcast >= 1).
     include_attention: bool = True      # Add the compute for dot-product attention terms
     causal_attention: bool = True      # Whether the LM uses causal self attention or not to reduce FLOPs
     #   "peak"     -- KV cache allocated for a max-context sequence (giving a conservative lower bound on concurrency)
     #   "expected" -- KV cache allocated for the mean in-flight footprint P + E[R]/2 (optimistic)
     kv_provisioning: str = "peak"
+
+    def __post_init__(self):
+        if self.k_rollout < 1:
+            raise ValueError(f"k_rollout must be >= 1, got {self.k_rollout}")
+        if self.k_broadcast < 1 and self.k_rollout != 1:
+            raise ValueError("rollout pipelining (k_rollout > 1) needs an off-policy step (k_broadcast >= 1)")
+
+    @property
+    def max_lag(self) -> float:
+        """Largest policy lag of a trained token, in steps: the trainer's version minus the version its
+        response started on (AReaL's staleness bound eta, prime-rl's max_staleness). 0 when on-policy.
+        A response starts on weights up to k_broadcast - 1 steps old and is trained k_rollout steps later."""
+        return 0.0 if self.k_broadcast < 1 else self.k_broadcast + self.k_rollout - 1
 
     @property
     def causal_coef(self) -> float:

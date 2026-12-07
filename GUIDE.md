@@ -42,7 +42,7 @@ list` names the figures and tables. Use a separate `--out` so you don't overwrit
 | inference node size / trainer node size | `gpus_per_node`, `train_gpus_per_node` | 16, 128 |
 | WAN link (Mbps), broadcast compression | `wan_mbps`, `compression` | 1000, 16 |
 | distributed trainer, gradient compression | `train_distributed`, `grad_compression` | true, 150 |
-| staleness k | `sync_interval` | 1 |
+| staleness: broadcast interval, rollout pipelining depth (max lag = sum − 1) | `k_broadcast`, `k_rollout` | 1, 1 |
 | response length, its CV, oversampling | `er`, `er_cv`, `omega` | 20000, 0.5, 1.5 |
 | batch | `prompts_per_batch`, `responses_per_prompt` | 128, 512 (but see `--batch-mode`) |
 | MFU | `mfu_train`, `mfu_inf` | 0.40, 0.30 |
@@ -68,7 +68,9 @@ op = max_compute_operating_point(with_cfg(cfg, stock_gpus=100_000))
 steps_and_c_rl(op, 180 * 86400)              # (steps, max C_RL) for that stock in 180 days
 ```
 
-`with_cfg(cfg, **changes)` copies a config with fields changed. `simulate(cfg.build(n_train_gpus,
+`with_cfg(cfg, **changes)` copies a config with fields changed. `best_lag_split(cfg, k)` tries every
+`(k_rollout, k_broadcast)` with max lag `k` at the max-compute operating point and returns the fastest
+(`["result"]` is the operating point; pass `solve=`/`score=` for another objective). `simulate(cfg.build(n_train_gpus,
 n_inf_gpus))` from `model.py` gives the full per-stage breakdown of one step.
 
 ## Add a model
@@ -121,7 +123,10 @@ def fast_link_gpus(opts):
   `required_link(cfg, window_d)`. Each returns the plotting columns (`value`, hollow `fallback`, `note`)
   plus details for tables, and is cached on disk.
 - Kinds: `bars` (grouped; `log`, `refs` for dashed reference lines, `inner` for text in the bars),
-  `heatmap`, `tornado`, `hbars`, `multiples`.
+  `heatmap`, `tornado`, `hbars`, `multiples`, `lines` (numeric x on a log axis; `guides` for dashed
+  reference curves such as a roofline's walls, `marks` for labelled points; see 2v).
+- `max_compute_lag(cfg, stock, window_d, max_lag)` is `max_compute` with a lag budget spent at its best
+  `(k_rollout, k_broadcast)` split (2w, 2x).
 - A table returns `Table(id, title, dataframe, caption=...)` instead.
 
 Then `python -m analysis build fast_link_gpus`, and `python -m analysis build` to refresh the

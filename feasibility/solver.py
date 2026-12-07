@@ -132,10 +132,10 @@ def _min_gpus_at_tp(cfg, roll_b, upd_b, stock, tp, tsb):
 
 
 # How a step composes decides how its time budget is divided between the stages:
-#   k >= 1 (off-policy, overlapped) -- t_step = max(stages), so rollout and update EACH get the whole
-#           budget and the broadcast just has to fit under it too (model.py already divides the
-#           per-step broadcast by k, so a larger k only relaxes that check).
-#   k = 0  (on-policy, serial)      -- t_step = SUM(stages), so the budget must be PARTITIONED. The
+#   k_broadcast >= 1 (off-policy, overlapped) -- t_step = max(stages), so rollout and update EACH get the
+#           whole budget and the broadcast just has to fit under it too (model.py already divides the
+#           per-step broadcast by k_broadcast, and the per-step rollout by k_rollout, so both only relax checks).
+#   k_broadcast = 0  (on-policy, serial)      -- t_step = SUM(stages), so the budget must be PARTITIONED. The
 #           broadcast is GPU-independent and comes off the top; the remainder is swept between the two
 #           compute stages, since which of them is cheaper to speed up varies by config.
 SERIAL_SPLITS = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
@@ -152,7 +152,7 @@ def min_gpus_for_tsb(cfg, tsb, budget=None):
         return None
     stock = cfg.stock_gpus if budget is None else budget
     bc = simulate(cfg.build(cfg.train_gpus_per_node, cfg.gpus_per_node)).t_bc   # GPU-independent
-    if cfg.sync_interval >= 1:
+    if cfg.k_broadcast >= 1:
         if bc > tsb:
             return None                                    # broadcast floor alone busts the budget
         splits = [(tsb, tsb)]
@@ -187,9 +187,9 @@ def optimal_split(cfg, total_gpus):
         return (float("inf"), 1, 1, None, 0.0)
     hi = seed.t_step
     # The seed is an allocation, not a budget the sizing routine can necessarily reproduce: under a
-    # serial (k=0) composition the budget is partitioned over SERIAL_SPLITS, which cannot land on an
+    # serial (k_broadcast=0) composition the budget is partitioned over SERIAL_SPLITS, which cannot land on an
     # exact stage boundary. Relax hi until it IS reproducible rather than declaring the config
-    # unaffordable -- the bisection below then refines back down. No-op when k >= 1.
+    # unaffordable -- the bisection below then refines back down. No-op when k_broadcast >= 1.
     best, relax = None, 0
     while best is None and relax < 8:
         best = min_gpus_for_tsb(cfg, hi, budget=total_gpus)
@@ -285,7 +285,7 @@ def required_bcast_mbps(cfg, window_s):
 
     The broadcast overlaps the whole step (>=1-step off-policy: concurrent with the next step's
     generation AND update), so under t_step = max(gen, update, bcast) it is hidden iff it fits under
-    the SLOWER compute stage, max(rollout+verify, update). k>=2 gives it k steps.
+    the SLOWER compute stage, max(rollout+verify, update). k_broadcast >= 2 gives it k_broadcast steps.
 
     Returned at 1x and compression-independent -- uncompressed volume over the time budget -- so a
     real compression factor simply divides it. None when the model doesn't fit, or when even a free
@@ -296,7 +296,7 @@ def required_bcast_mbps(cfg, window_s):
     r = ev["r"]
     t_compute = max(r.t_update, r.stages["rollout+verify"])   # broadcast hides behind the slower stage
     lat = r.scenario.net.latency
-    k = max(r.scenario.algo.sync_interval, 1)                 # k>=2 amortises the broadcast over k steps
+    k = max(r.scenario.algo.k_broadcast, 1)                   # >= 2 amortises the broadcast over k steps
     # Penalties put a fan-out tail f on (volume / bw + latency); hidden iff f*(V/bw + lat) <= k*t_compute.
     p = r.scenario.penalty
     f = pen.straggler_factor(r.scenario.inf_hw.n_nodes, p.inf_mode) if p.enabled else 1.0
@@ -359,3 +359,35 @@ def steps_and_c_rl(op, window_s):
     multiply by op["eta"] separately for quality-adjusted compute."""
     steps = window_s * op.get("goodput", 1.0) / op["t_step"]
     return steps, op["per_step_flop"] * steps
+
+
+# ---------------------------------------------------------------------------
+# Staleness budget
+# ---------------------------------------------------------------------------
+# Papers bound the MAXIMUM lag of a trained token (AReaL's eta, prime-rl's max_staleness), counted from the
+# policy version its response started on. A broadcast interval k_broadcast and a rollout pipeline k_rollout
+# deep both spend that budget: max lag = k_broadcast + k_rollout - 1. best_lag_split spends it where it buys
+# the most.
+def lag_splits(max_lag):
+    """Every (k_rollout, k_broadcast) whose max lag k_broadcast + k_rollout - 1 equals max_lag (an integer >= 1)."""
+    k = int(max_lag)
+    if k < 1 or k != max_lag:
+        raise ValueError(f"max_lag must be an integer >= 1, got {max_lag}")
+    return [(kr, k + 1 - kr) for kr in range(1, k + 1)]
+
+
+def best_lag_split(cfg, max_lag, solve=max_compute_operating_point, score=lambda op: op["t_step"]):
+    """Try every split of a max-lag budget and keep the best. solve(cfg) -> result or None (unrunnable);
+    score(result) -> lower is better. Default: the max-compute operating point at cfg.stock_gpus, scored by
+    step time (per-step FLOP does not depend on the split, so the shortest step spends the most compute).
+    -> dict(k_rollout, k_broadcast, result, tried=[(k_rollout, k_broadcast, score or None), ...]), or None."""
+    best, tried = None, []
+    for kr, kb in lag_splits(max_lag):
+        res = solve(with_cfg(cfg, k_rollout=kr, k_broadcast=kb))
+        sc = score(res) if res is not None else None
+        tried.append((kr, kb, sc))
+        if sc is not None and math.isfinite(sc) and (best is None or sc < best[2]):
+            best = (kr, kb, sc, res)
+    if best is None:
+        return None
+    return dict(k_rollout=best[0], k_broadcast=best[1], result=best[3], tried=tried)

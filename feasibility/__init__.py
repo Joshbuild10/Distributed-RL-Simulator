@@ -34,4 +34,4 @@ from .models import MODELS, DEFAULT_MODEL, smallest_fitting_gpu
 from .config import FeasConfig, with_cfg, config_lines
 from .solver import (per_step_flop, n_steps, gpus_of, total_time, min_gpus_for_tsb, optimal_split, min_cluster,
                      min_wall_full_stock, evaluate, required_bcast_mbps, max_compute_operating_point,
-                     steps_and_c_rl)
+                     steps_and_c_rl, lag_splits, best_lag_split)

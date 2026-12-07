@@ -13,6 +13,7 @@ import textwrap
 import matplotlib
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Rectangle
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
@@ -301,7 +302,53 @@ def _multiples(fig, axes, t, f):
              loc="outside upper left", ncols=2, frameon=False, handlelength=1.1)
 
 
-_KINDS = {"bars": _bars, "heatmap": _heatmap, "tornado": _tornado, "hbars": _hbars}
+GUIDE_STYLES = ((0, (4, 2)), (0, (1, 1.5)), (0, (6, 2, 1, 2)))
+
+
+def _lines(fig, ax, t):
+    """Numeric x on a log axis, one line per series. Guides are dashed reference curves named in the
+    legend (a roofline's walls); marks are circled, labelled points."""
+    series = fig.series_values() if fig.series else [None]
+    roles = series_roles(len(series), fig.ordinal)
+    handles, ys = [], []
+    for j, s in enumerate(series):
+        d = fig.data if s is None else fig.data[fig.data[fig.series] == s]
+        pts = sorted((float(x), float(v)) for x, v in zip(d[fig.x], d["value"]) if _num(v))
+        col = t[roles[j]]
+        handles.append(Line2D([], [], color=col, marker="o", ms=3.2, lw=1.4, label=fig.series_fmt(s)))
+        if pts:
+            xs, vs = zip(*pts)
+            ax.plot(xs, vs, "-o", color=col, lw=1.4, ms=3.2, zorder=3)
+            ys += vs
+    for g, (label, pts) in enumerate(fig.guides):
+        ls = GUIDE_STYLES[g % len(GUIDE_STYLES)]
+        ax.plot(*zip(*pts), color=t["muted"], lw=0.9, ls=ls, zorder=2)
+        handles.append(Line2D([], [], color=t["muted"], lw=0.9, ls=ls, label=label))
+    for label, x, y in fig.marks:
+        ax.plot([x], [y], marker="o", ms=7, mfc="none", mec=t["fg"], mew=0.9, zorder=4)
+        ax.annotate(label, (x, y), xytext=(7, -7), textcoords="offset points", ha="left", va="top",
+                    fontsize=6.5, color=t["fg"])
+    cats = [float(c) for c in fig.categories()]
+    ax.set_xscale("log")
+    ax.set_xlim(min(cats) / 1.3, max(cats) * 1.3)
+    ax.set_xticks(cats, [fig.x_fmt(c) for c in fig.categories()])
+    ax.xaxis.set_minor_formatter(NullFormatter())
+    label = FORMATS[fig.fmt]
+    if fig.log:
+        ax.set_yscale("log")
+        if ys:
+            ax.set_ylim(min(ys) / 1.6, max(ys) * 1.8)
+        _log_axis(ax.yaxis, fig.fmt, *ax.get_ylim())
+    else:
+        ax.set_ylim(0, max(ys) * 1.2 if ys else 1)
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: label(v) if v else "0"))
+    ax.set_ylabel(fig.ylabel)
+    if fig.xlabel:
+        ax.set_xlabel(fig.xlabel)
+    _legend(ax, handles, max_cols=3)
+
+
+_KINDS = {"bars": _bars, "heatmap": _heatmap, "tornado": _tornado, "hbars": _hbars, "lines": _lines}
 
 
 def _height(fig):

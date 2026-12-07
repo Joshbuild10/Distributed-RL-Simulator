@@ -100,7 +100,7 @@ class SimResult:
     bottleneck: str
     n_steps: int
     t_total: float
-    policy_age: int          # steps of policy staleness = sync_interval (k)
+    policy_age: int          # max policy lag in steps = k_broadcast + k_rollout - 1 (0 on-policy)
     flop_ratio: float
     gputime_ratio: float
     efficiency: Dict[str, float]
@@ -332,14 +332,21 @@ def rollout_terms(s: Scenario) -> RolloutTerms:
     oversample_ratio = rl.oversample_ratio()
     n_gen = rl.size_batch * oversample_ratio
 
+    # Rollout pipelining: k_rollout batches are in generation at once, so the pool holds k_rollout x one
+    # batch's sequences. The waves below then generate k_rollout batches, and t_rollout is divided back to
+    # one batch's share. Spare concurrency (seq_par) makes this nearly free; once it is used up the waves
+    # multiply and the gain disappears unless the pool grows.
+    k_r = max(1.0, a.k_rollout)
+    n_flight = n_gen * k_r
+
     # A "wave" is a continuously-batched set of sequences with rollouts generation.
     # To distribute the workload evenly across waves, we calculate the average sequences per wave
     # We allocate at least one sequence per group of connected nodes. With extras left idling.
     n_groups = max(1, hw.n_nodes // tp)
-    active_groups = min(n_groups, max(1, math.ceil(n_gen))) if seq_par else 0
+    active_groups = min(n_groups, max(1, math.ceil(n_flight))) if seq_par else 0
 
-    n_waves = math.ceil(n_gen / max(seq_par * active_groups, 1)) if seq_par else float("inf")
-    seqs_per_wave = n_gen / (active_groups * n_waves) if seq_par else float("inf")
+    n_waves = math.ceil(n_flight / max(seq_par * active_groups, 1)) if seq_par else float("inf")
+    seqs_per_wave = n_flight / (active_groups * n_waves) if seq_par else float("inf")
 
     # Time calculations (per wave)
     t_dec_comp = (c_decode * seqs_per_wave) / grp_flops if seq_par else float("inf")
@@ -355,9 +362,9 @@ def rollout_terms(s: Scenario) -> RolloutTerms:
     t_env = v.t_env_per_rollout
 
     # Overall step time (oversampling already counted in the waves). With penalties, each wave waits
-    # on its slowest serving group.
+    # on its slowest serving group. The waves cover k_rollout batches; one batch completes per 1/k_rollout.
     f_tail = pen.straggler_factor(active_groups, s.penalty.inf_mode) if s.penalty.enabled else 1.0
-    t_rollout = (t_decode + t_inf_attn + t_prefill + t_env) * n_waves * f_tail
+    t_rollout = (t_decode + t_inf_attn + t_prefill + t_env) * n_waves * f_tail / k_r
 
     # Total rollout FLOPs executed (to calculate compute-ratios). c_prefill is already per-response --
     # divided by the group above when prefix-cached -- so each response counts its prefill once either
@@ -389,13 +396,14 @@ def verify_time(s: Scenario, tok_batch: float, oversample_ratio: float) -> float
 
 
 # Returns the per-step broadcast time (assumes uniform upload/download speeds)
-# Effects of the off-policy staleness (a.sync_interval = k):
-#   For k=0 (on-policy) and k=1 (one-step off-policy), the full weights are broadcasted every step
-#   For k>=2 the full weight volume is broadcast once every k steps, so its per-step contribution is 1/k of a full sync.
+# Effects of the broadcast interval (a.k_broadcast):
+#   k_broadcast = 0 (on-policy) and 1 (one-step off-policy): the full weights are broadcast every step.
+#   k_broadcast >= 2: the full weight volume is broadcast once every k_broadcast steps, so its per-step
+#   contribution is 1/k_broadcast of a full sync. Rollout pipelining (k_rollout) does not change it.
 def broadcast_time(s: Scenario) -> tuple:
     m, a, n = s.model, s.algo, s.net
     vol = (a.b_weights_inf * m.p_total) / a.compression_ratio
-    k = max(a.sync_interval, 1)   # k=0 and k=1 both broadcast every step (divisor 1); k>=2 amortises
+    k = max(a.k_broadcast, 1)     # 0 and 1 both broadcast every step (divisor 1); >= 2 amortises
     # With penalties, the fan-out waits on the slowest receiving inference node
     p = s.penalty
     f_tail = pen.straggler_factor(s.inf_hw.n_nodes, p.inf_mode) if p.enabled else 1.0
@@ -445,13 +453,14 @@ def simulate(s: Scenario) -> SimResult:
     gen_stage = ro.t_rollout + t_verify
     stages = {"rollout+verify": gen_stage, "update": t_update, "broadcast": t_bc}
 
-    # Step composition is set by the off-policy staleness degree k = algo.sync_interval:
-    #   k=0  on-policy -> the next batch needs the just-updated weights, so stages run SERIALLY
-    #        (t_step = sum). k>=1 off-policy -> inference runs >=1 step behind on stale weights, so
-    #        update+broadcast OVERLAP generation (t_step = max).
-    if s.algo.sync_interval >= 1:
+    # Step composition is set by the broadcast interval k_broadcast:
+    #   0    on-policy -> the next batch needs the just-updated weights, so stages run SERIALLY (t_step = sum).
+    #   >=1  off-policy -> inference runs >=1 step behind on stale weights, so update+broadcast OVERLAP
+    #        generation (t_step = max). k_rollout > 1 additionally pipelines generation (in ro.t_rollout).
+    if s.algo.k_broadcast >= 1:
         t_step = max(stages.values())
-        mode = f"overlapped ({s.algo.sync_interval:g}-step off-policy, max of stages)"
+        mode = (f"overlapped (max lag {s.algo.max_lag:g}: k_broadcast {s.algo.k_broadcast:g}, "
+                f"k_rollout {s.algo.k_rollout:g}; max of stages)")
     else:
         t_step = gen_stage + t_update + t_bc
         mode = "serial (on-policy, sum of stages)"
@@ -461,7 +470,7 @@ def simulate(s: Scenario) -> SimResult:
     steps = n_steps(s)
     
     # Policy age in steps
-    policy_age = int(max(0.0, s.algo.sync_interval))
+    policy_age = int(s.algo.max_lag)
 
     # Compute ratios: true FLOPs vs GPU-time
     flop_ratio = ro.c_rollout_total / tc.c_update

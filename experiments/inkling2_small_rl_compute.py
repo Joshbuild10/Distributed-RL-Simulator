@@ -127,7 +127,7 @@ def scenario(attn=False, cv=0.0):
                   response_len_cv=cv, max_response_len=W_CTX, prefix_caching=False,
                   n_steps_override=STEPS, oversample_override=1.0),
         algo=AlgoSpec(b_weights_inf=0.5625, b_kv=1.0, recomp_act=0, recomp_old=0,
-                      include_attention=attn, sync_interval=17),
+                      include_attention=attn, k_broadcast=17),
         train_hw=HWSpec("GB300 NVL72 (trainer)", n_nodes=round(GPUS * (1 - SAMPLER_FRAC) / 72),
                         n_shard=72, **rack),
         inf_hw=HWSpec("GB300 NVL72 (sampler)", n_nodes=round(GPUS * SAMPLER_FRAC / 72), **rack),
