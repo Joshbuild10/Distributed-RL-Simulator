@@ -47,7 +47,7 @@ list` names the figures and tables. Use a separate `--out` so you don't overwrit
 | batch | `prompts_per_batch`, `responses_per_prompt` | 128, 512 (but see `--batch-mode`) |
 | MFU | `mfu_train`, `mfu_inf` | 0.40, 0.30 |
 | inference precision | `b_weights_inf`, `b_kv`, `inf_flop_mult` | 2, 2, 1 (4-bit: 0.5, 0.5, 4) |
-| stock, $/GPU-h, site power cap (MW) | `stock_gpus`, `gpu_hr_usd`, `site_power_mw` | 1.5M, 2, 5 |
+| stock, $/GPU-h, site power cap (MW) | `stock_gpus`, `gpu_hr_usd`, `site_power_mw` | 1.5M, 2, 1 |
 
 Plus two run-wide switches: `--penalties` (Rahman's distributed-training penalties) and
 `--batch-mode scaled|isocompute|flat` (how the batch grows with the RL budget).

@@ -46,7 +46,9 @@ def dec_vs_cen_min(opts):
 @register("dec_vs_cen_max", "2.1")
 def dec_vs_cen_max(opts):
     return _setups_max("2o", "Decentralised vs centralised: maximum RL compute in 180 days", opts,
-                       caption=CEN_NOTE + " The decentralised ceiling is the 1 Gbps weight broadcast.")
+                       caption=CEN_NOTE + " The decentralised ceiling is a per-step latency wall, not the WAN alone: "
+                       "one decode wave on a 16-GPU island takes about as long as the 1 Gbps broadcast, "
+                       "so compressing the weights further lifts it only slightly.")
 
 
 @register("dec_vs_cen_min_4x", "2.1")

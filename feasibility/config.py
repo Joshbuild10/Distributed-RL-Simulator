@@ -5,7 +5,7 @@ trainer and inference GPU counts.
 from dataclasses import dataclass, field, replace
 
 from specs import ModelSpec, RLSpec, AlgoSpec, HWSpec, NetSpec, VerifySpec, PenaltySpec, Scenario
-from .hardware import FACILITY_PUE, GPU_STEP, node_hw
+from .hardware import PUE, SERVER_OVERHEAD, GPU_STEP, node_hw
 from .models import DEFAULT_MODEL, MODELS
 
 # ---------------------------------------------------------------------------
@@ -48,7 +48,7 @@ class FeasConfig:
     # Infrastructure
     gpu_hr_usd: float = 2.0
     stock_gpus: int = 1_500_000
-    site_power_mw: float = 5.0         # per-site FACILITY power cap, MW (detectability tier)
+    site_power_mw: float = 1.0         # per-site FACILITY power cap, MW (detectability tier)
 
     # Rahman's distributed-training penalties (penalties.py). Off by default.
     penalty: PenaltySpec = field(default_factory=PenaltySpec)
@@ -142,7 +142,7 @@ def config_lines(cfg):
         f"b_weights_inf: {cfg.b_weights_inf:g} B/param  b_kv: {cfg.b_kv:g} B",
         f"gpu_hr_usd: ${cfg.gpu_hr_usd:g}",
         f"stock_gpus: {cfg.stock_gpus:,}",
-        f"site_power_mw: {cfg.site_power_mw:g} (facility draw, board TDP x {FACILITY_PUE:g})",
+        f"site_power_mw: {cfg.site_power_mw:g} (facility draw, board TDP x {SERVER_OVERHEAD:g} server x {PUE:g} PUE)",
         penalty_line(cfg.penalty),
     ]
 

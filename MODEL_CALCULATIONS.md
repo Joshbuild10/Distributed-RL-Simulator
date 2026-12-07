@@ -308,7 +308,7 @@ compression factor divides it.
 
 **Power and export caps.**
 ```
-GPUs_per_site = site_MW * 1e6 / (W_board * PUE)            PUE = 1.6 (facility draw at the meter)
+GPUs_per_site = site_MW * 1e6 / (W_board * 1.96 * PUE)     1.96 server overhead, PUE = 1.2 (facility draw at the meter)
 TPP_chip      = F_gpu,bf16 * 16                            (= FLOP-equivalents at a uniform BF16 rating)
 g_cap         = min( floor(16 * TPP_H100 / TPP_chip), floor(16 * 80 GB / M_gpu) )
 ```
@@ -415,4 +415,4 @@ table A1, maximum `C_RL` by stock 2b / A3, decentralised vs centralised 2n-2q, t
 | GPU | H100: 989 TFLOP/s BF16, 80 GB, 3.35 TB/s, 700 W |
 | Nodes | 128-GPU trainer at separate sites, 16-GPU inference, `tp = 1` (centralised comparator: 72-GPU, `tp <= 4`, 1 Tbps) |
 | Network | 1 Gbps, 0.5 s latency for both the broadcast (16x) and the trainer all-reduce (150x gradients) |
-| Stock | 1.5M GPUs; 5 MW sites |
+| Stock | 1.5M GPUs; 1 MW sites |

@@ -32,10 +32,14 @@ HIGH_END_GPUS = ("A100", "H100", "H200", "B200", "B300", "GB200", "GB300", "MI35
 GB, TB = 1e9, 1e12
 
 
-# Facility power multiplier on board TDP: hosts, networking, power conversion and cooling. Every
-# power figure in the model is a FACILITY draw, so a "1 MW site" means 1 MW at the meter, not 1 MW
-# of GPU board power. Set to 1.0 to quote raw board watts instead.
-FACILITY_PUE = 1.6
+# Facility power multiplier on board TDP. Every power figure in the model is a FACILITY draw, so a
+# "1 MW site" means 1 MW at the meter, not 1 MW of GPU board power. Two factors, as in the paper's
+# threat model (Epoch, 2024): the server around each GPU (CPUs, memory, NICs, fans) draws 1.96x
+# board TDP, and the facility (cooling, power conversion) adds a PUE of 1.2. An H100 (700 W) is
+# then 1.65 kW at the meter, ~607 per MW. Set both to 1.0 to quote raw board watts instead.
+SERVER_OVERHEAD = 1.96
+PUE = 1.2
+FACILITY_POWER = SERVER_OVERHEAD * PUE
 
 
 # Granularity (and minimum) for right-sizing BOTH pools: trainer replica nodes and single inference
@@ -76,9 +80,9 @@ def node_gpus_tpp_cap(gpu, h100_equiv=16, cap_by_memory=True):
     return max(1, min(n_tpp, n_hbm))
 
 
-def node_gpus_power_cap(gpu, node_kw, pue=FACILITY_PUE):
-    """Max chips per node under a per-node FACILITY power budget (kW). Board TDP x pue. >=1."""
-    return max(1, int(node_kw * 1000 // (GPUS[gpu]["watts"] * pue)))
+def node_gpus_power_cap(gpu, node_kw, factor=FACILITY_POWER):
+    """Max chips per node under a per-node FACILITY power budget (kW). Board TDP x factor. >=1."""
+    return max(1, int(node_kw * 1000 // (GPUS[gpu]["watts"] * factor)))
 
 
 def effective_node_gpus(gpus_per_node, stock_gpus):
@@ -89,8 +93,8 @@ def effective_node_gpus(gpus_per_node, stock_gpus):
     return max(1, min(gpus_per_node, stock_gpus // 2))
 
 
-def sites_power(cfg, gpus, pue=FACILITY_PUE):
-    """(sites at the per-site cap, total facility MW). Both sides are facility draw: board TDP x pue."""
-    w = GPUS[cfg.gpu]["watts"] * pue
+def sites_power(cfg, gpus, factor=FACILITY_POWER):
+    """(sites at the per-site cap, total facility MW). Both sides are facility draw: board TDP x factor."""
+    w = GPUS[cfg.gpu]["watts"] * factor
     gpus_per_site = cfg.site_power_mw * 1e6 / w
     return gpus / gpus_per_site, gpus * w / 1e6

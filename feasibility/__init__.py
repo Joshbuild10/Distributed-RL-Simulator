@@ -25,7 +25,7 @@ of inf_tp nodes. Both are enforced, not assumed -- total_time() rejects a config
 either. Time windows are ours; anchor them against Epoch's distributed-training feasibility model
 when writing.
 """
-from .hardware import (GB, TB, GPUS, HIGH_END_GPUS, FACILITY_PUE, GPU_STEP, node_hw, tpp_per_chip,
+from .hardware import (GB, TB, GPUS, HIGH_END_GPUS, FACILITY_POWER, PUE, SERVER_OVERHEAD, GPU_STEP, node_hw, tpp_per_chip,
                        node_gpus_tpp_cap, node_gpus_power_cap, effective_node_gpus, sites_power)
 from .targets import (MODEL_TARGETS, POLICY_THRESHOLDS, model_targets, TARGET_BATCH_BASE, target_batch,
                       ISO_N_BY_RUNG, target_batch_iso, HIGH_BATCH, BASELINE_BATCH, BATCH_SWEEP, batch_split,

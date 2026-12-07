@@ -6,7 +6,7 @@ import math
 
 import pandas as pd
 
-from feasibility import (FACILITY_PUE, GPUS, HIGH_END_GPUS, MODELS, min_wall_full_stock,
+from feasibility import (GPUS, HIGH_END_GPUS, MODELS, min_wall_full_stock,
                          model_targets, n_steps, node_gpus_power_cap, node_gpus_tpp_cap, sites_power,
                          smallest_fitting_gpu, tpp_per_chip, with_cfg)
 from validation.uncertainty import ER_PCT, MC_DRAWS, MFU_INF_RANGE
@@ -120,7 +120,7 @@ def table_caps(opts):
     return Table("A5", "Node and site caps by GPU family", pd.DataFrame(rows).set_index("GPU"),
                  caption=f"Export node cap: GPUs per node under {H100_EQUIV} H100-equivalents of TPP and HBM. Power: "
                          f"GPUs a node holds at {' / '.join(map(str, NODE_KW))} kW (one dense server, a rack, an NVL72-class "
-                         f"rack) and a site runs at 1 / 5 MW, all facility draw (board W x {FACILITY_PUE:g}). Cerebras CS-4 "
+                         f"rack) and a site runs at 1 / 5 MW, all facility draw (board W x 1.96 server overhead x 1.2 PUE). Cerebras CS-4 "
                          f"is per WSE-3 wafer; its 44 GB is on-wafer SRAM, so it can't hold a frontier model alone.")
 
 
@@ -145,7 +145,7 @@ def table_sites(opts, window_d=90):
     return Table("A6", f"Sites needed under a per-site power cap ({window_d} days)" + _on(opts),
                  _gpu_cols(pd.DataFrame(rows).fillna("").set_index("target"), opts),
                  caption=f"A site must stay under the cap to avoid the detection tier, so more sites means more "
-                         f"exposure. Facility draw: board W x {FACILITY_PUE:g}. * misses the window: the full stock's "
+                         f"exposure. Facility draw: board W x 1.96 server overhead x 1.2 PUE. * misses the window: the full stock's "
                          f"fastest run.")
 
 
