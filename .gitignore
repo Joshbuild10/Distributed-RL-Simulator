@@ -1,5 +1,6 @@
 __pycache__/
 */__pycache__
+.pytest_cache
 .claude/
 .cache/
 paper/
@@ -14,6 +15,8 @@ experiments/*
 !experiments/*.md
 !experiments/golden.json
 !experiments/oversampling.json
+# RunPod profiling campaign: local-only for now (plan, scripts, pod data)
+experiments/runpod/
 data/*
 !data/reasoning_models.csv
 !data/lengths/

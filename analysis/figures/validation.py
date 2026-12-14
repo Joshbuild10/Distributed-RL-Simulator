@@ -62,5 +62,27 @@ def implied_mfu(opts):
     data = _cat(pd.DataFrame(rows), "anchor")
     return Fig("1c", "Trainer MFU the model needs to match each published step time", "bars", data, x="anchor",
                log=False, fmt="share", ylabel="implied trainer MFU", inner="flag",
-               caption="Ordered by FSDP shard degree: the decline is the signature of the unmodelled sharding "
-                       "penalty. prime-rl, whose MFU is published (38.5%), recovers its own input.")
+               caption="Ordered by trainer GPU count. prime-rl, whose MFU is published (38.5%), recovers its own "
+                       "input; AReaL-32B's low value is the one residual the Monte-Carlo cannot explain.")
+
+
+@lru_cache(maxsize=1)
+def _nemo():
+    from validation.extended import nemo_rl
+    return nemo_rl, tuple(d for d in nemo_rl.offpolicy() if not d["stale"])
+
+
+@register("validation_nemo", "1")
+def validation_nemo(opts):
+    """NeMo-RL v0.8.0 GRPO performance tables, off-policy rows, scored with the MoE expert-touch decode read
+    (validation/extended/nemo_rl.py; no length tail)."""
+    nemo_rl, rows = _nemo()
+    err = lambda t, pub: (t - pub) / pub * 100
+    data = pd.DataFrame([dict(anchor=nemo_rl.label(d["row"]) + (" (MoE)" if d["moe"] else ""),
+                              value=err(d["pred"], d["pub"]), lo=err(d["lo"], d["pub"]), hi=err(d["hi"], d["pub"]))
+                         for d in rows])
+    return Fig("1d", "NeMo-RL v0.8 benchmark rows: prediction error with 90% Monte-Carlo interval", "hbars",
+               _cat(data, "anchor"), x="anchor", fmt="pct", xlabel="error vs published step time",
+               caption="Off-policy GRPO rows of NVIDIA's published NeMo-RL performance tables (configurations from "
+                       "the release's recipe files). MoE rows include the expert-touch decode read. The H100 FP8 DeepSeek-V3 row is omitted: it got slower in "
+                       "v0.8 while every other row got faster.")

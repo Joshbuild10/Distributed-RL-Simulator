@@ -227,8 +227,11 @@ R1_QWEN_32B = replace(QWQ32B, name="R1-Distill-Qwen-32B")   # Qwen2.5-32B backbo
 def _areal(model: ModelSpec, n_nodes_total: int, steps: int, total_hours: float,
            er_mean: float, task: str, mfu_train: float, inf_tp: int = 8, er_cv: float = 0.5) -> Scenario:
     """One AReaL run. 1/4 of nodes train, 3/4 infer (async, in-flight).
-    512 prompts x 16 responses per prompt = 8192 batch size. Max prompt 1024; 32K max context length;
-    4 PPO minibatches; H800 nodes; per-step = total_hours*3600/steps.
+    512 prompts x 16 responses per prompt = 8192 batch size. Max prompt 1024; max generation 27,648 (paper App. table);
+    4 PPO minibatches; H800 nodes; per-step = total_hours*3600/steps. Trainer is Megatron-Core v0.11
+    (paper Sec. 6; FSDP is only the verl baseline, App. B.4). The decoupled objective's proximal policy is
+    'implemented by recomputing token probabilities upon the arrival of the global batch in each training
+    step' (Sec. 5) -> recomp_old=1.
 
     mfu_train is the per-config trainer MFU derived from the Ultra-Scale Playbook node-matched
     RL-like (FSDP) frontier -- see validation/uncertainty.py mfu_train_tri(), which centres its
@@ -246,11 +249,11 @@ def _areal(model: ModelSpec, n_nodes_total: int, steps: int, total_hours: float,
         model=model,
         rl=RLSpec(prompts_per_batch=512, responses_per_prompt=16,
                   prompt_len=1000, response_len_mean=er_mean, response_len_cv=er_cv,
-                  max_response_len=32000 - 1000, n_steps_override=steps,
+                  max_response_len=27648, n_steps_override=steps,
                   oversample_override=1.0, prefix_caching=True),
-        algo=AlgoSpec(b_optimiser=8.0, recomp_act=1, recomp_old=0, opt_steps=4,
+        algo=AlgoSpec(b_optimiser=8.0, recomp_act=1, recomp_old=1, opt_steps=4,
                       seqs_per_micro_per_gpu=1.0),
-        train_hw=HWSpec(f"{train_nodes}x8 H800 (FSDP)", n_nodes=train_nodes,
+        train_hw=HWSpec(f"{train_nodes}x8 H800 (Megatron-Core)", n_nodes=train_nodes,
                         gpus_per_node=8, mfu=mfu_train, penalty_para=1,
                         n_shard=train_nodes * 8, **H800_NODE),
         inf_hw=HWSpec(f"{inf_gpus} H800 (TP={inf_tp})", n_nodes=inf_gpus // inf_tp,

@@ -120,5 +120,5 @@ def implied_mfu_report(scenarios, width=104):
               f"{d['implied_mfu']:>8.3f}{d['implied_mfu']/d['preset_mfu']:>9.2f}x"
               f"{d['binding']:>12}  {note}")
     print("  prime-rl returns ~its published 0.385 (MFU disclosed) -> method validated. Implied MFU")
-    print("  falling with n_shard across AReaL 7B/14B/32B (48->64->96) is the FSDP-penalty signature.")
+    print("  falling with n_shard across AReaL 7B/14B/32B (48->64->96) was read as an FSDP penalty, but AReaL uses Megatron-Core (see REPORT.md).")
 

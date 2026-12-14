@@ -9,6 +9,12 @@
 > `published=` fields, sourced below) are in `validation/presets.py`; the priors in
 > `validation/uncertainty.py`.
 
+> **Audit 2026-12-09.** Extended anchors (NeMo-RL tables, OLMo 3, Tülu 3, components, MoE decode fix)
+> live in `validation/extended/` (`python -m validation.extended.run`). The AReaL preset was corrected
+> against the paper: the trainer is Megatron-Core v0.11 (§6), not FSDP; the proximal policy's log-probs
+> are recomputed over the global batch every step (§5, `recomp_old=1`); generation is capped at 27,648.
+> Numbers below are post-correction (2026-12-09).
+
 ## Sources (the published numbers each anchor is scored against)
 
 - **prime-rl** — R1-Distill-Qwen-32B on Skywork-OR1, 24×H200 (TP4×DP4).
@@ -21,7 +27,7 @@
 - **INTELLECT-2** — QwQ-32B, decentralised volunteer swarm, TARGET-SHORT/LONG.
   <https://arxiv.org/pdf/2505.07291>. Published: step ~22 / 21 min (1,320 / 1,260 s), weight
   broadcast 62 GB / 840 s.
-- **INTELLECT-3** — GLM-4.5-Air (MoE, ~106 B), 512×H200, multi-turn agentic (SWE/DeepDive).
+- **INTELLECT-3** — GLM-4.5-Air (MoE, ~106 B), 60 nodes = 480×H200 (16 trainer + 44 inference) of a 512-GPU cluster, multi-turn agentic (SWE/DeepDive).
   <https://arxiv.org/abs/2512.16144>. Published step ~1,500 s.
 
 The `published=` values in `presets.py` are transcribed from these; the PDFs did not re-fetch
@@ -31,12 +37,11 @@ cleanly (binary / verification wall), so this report cites them rather than re-d
 
 Point predictions use each run's **data-grounded per-config trainer MFU** (the calibrated mode, not
 a flat 0.40 -- see the Monte-Carlo section and `presets.py`), so the deterministic error (chart 1b)
-already reflects realistic efficiency. prime-rl and AReaL-7B land at +0 %; the rest under-predict.
+already reflects realistic efficiency. prime-rl lands at +0 %; AReaL is −12 / +25 / −22 / −49 %
+(1.5B / 7B / 14B / 32B); INTELLECT-3 −30 %; INTELLECT-2 −30 / −33 %.
 
-The residual now shrinks to **≤38 % for every run except AReaL-32B** (−59 %) and the swarm-bound
-INTELLECT-2 — because realistic MFU absorbs most of what used to look like model error. What
-survives is the genuinely-uncaptured part: the FSDP penalty *beyond* the calibrated MFU, worst at
-the highest shard degree (32B).
+Six of eight anchors fall inside their 90 % Monte-Carlo interval. Outside: **AReaL-32B** (a residual
+that grows with trainer scale, cause not identified -- see below) and the swarm-bound **INTELLECT-2**.
 
 Secondary metrics where published: prime-rl trainer **11,261 vs 11,300 tok/s (−0%)**, total
 runtime **61.2 h vs 64 h (−4%)**; INTELLECT-2 broadcast volume **65.0 vs 62.0 GB (+5%)**
@@ -47,24 +52,26 @@ runtime **61.2 h vs 64 h (−4%)**; INTELLECT-2 broadcast volume **65.0 vs 62.0 
 **prime-rl is the only fully-pinned anchor and it matches.** Single-turn math (so the model's
 single-turn assumption is exactly valid), and step time, trainer throughput, inference
 throughput and MFU are all published. Its E[R] is triangulated from its own published
-throughputs, and an independent measurement on its actual dataset (Skywork-OR1, Qwen3-32B,
-T=1.0) gave 7,536 ± 11% against the 7,470 in use — so the match is not circular. This is the
-evidence that the **core FLOP/time accounting is right when E[R] is known**.
+throughputs and independently corroborated (a measurement on Skywork-OR1, Qwen3-32B, T=1.0 gave
+7,536 ± 11% against the 7,470 in use). Its MFU, however, is pinned to the published value, which
+was itself computed from the same step time -- so the +0.2 % match tests the **FLOP accounting**
+(~8.7N FLOPs per token implied, attention included), not the efficiency assumptions.
 
 The residuals are structured, not noise (all errors below are with the calibrated per-config MFU):
 
-- **Two axes were confounded — MFU and E[R] — and separating them is the story.** Using a flat
-  `mfu_train = 0.40` the residuals were −15 % (7B) to −72 % (32B) and looked like one thing; once
-  each run uses its data-grounded trainer MFU (from the Ultra-Scale Playbook node-matched RL-like
-  frontier), most of that collapses. prime-rl (0.38) and AReaL-7B (0.34) land at ±0 %, AReaL-1.5B
-  and INTELLECT-3 at −30 %. The trainer MFU, not E[R], was the dominant unknown for the
-  compute-bound rows.
-- **The large-shard rows keep a residual even at realistic MFU (A-ii).** AReaL-14B/32B are
-  update-bound; with their calibrated MFU (0.32 / 0.28) they still under-predict by −38 % / −59 %,
-  and the residual grows with shard degree (prime-rl 1 node +0 %; 14B 8 nodes −38 %; 32B 12 nodes
-  −59 %). This is the FSDP communication penalty *beyond* what nanotron's node-matched best-config
-  MFU already captures — `penalty_para` is still 1.0 — i.e. RL-framework FSDP is less efficient
-  than nanotron's tuned ZeRO-1, worst where sharding is deepest.
+- **Two axes were confounded -- MFU and E[R] -- and separating them is the story.** Using a flat
+  `mfu_train = 0.40` the residuals looked like one thing; once each run uses its data-grounded
+  trainer MFU (from the Ultra-Scale Playbook node-matched frontier), most of the gap collapses.
+  The trainer MFU, not E[R], was the dominant unknown for the update-bound rows.
+- **The AReaL rows bracket zero, with one large-scale residual.** Implied trainer MFU is
+  0.27 / 0.43 / 0.25 / 0.14 (1.5B / 7B / 14B / 32B on 32 / 48 / 64 / 96 trainer GPUs) against
+  calibrated 0.31 / 0.34 / 0.32 / 0.28. The 7B ran *faster* than the calibrated MFU allows
+  (+25 %; implied 0.43 is above even the node-matched nanotron best of 0.40), so the calibration is
+  conservative for a tuned Megatron-Core trainer at that scale. The 32B's implied 0.14 is half the
+  calibrated value and survives the Monte-Carlo. An earlier reading called this an "FSDP penalty";
+  AReaL does not use FSDP (Megatron-Core, §6), so the mechanism is unidentified -- candidates are
+  data-parallel gradient/optimizer communication at 96 GPUs, pipeline bubbles if PP was used,
+  and the long-tail packing of 27k-token sequences. The parallelism layout is unpublished.
 - **INTELLECT-3 is mostly MoE MFU, less multi-turn than it first looked.** With a realistic MoE
   trainer MFU (0.17, = the 70–80 B nanotron frontier × 0.6 for MoE/forced-TP) the deterministic
   gap falls from −70 % to −30 %. So the bulk of INTELLECT-3's shortfall was low MoE MFU, not
@@ -76,7 +83,9 @@ The residuals are structured, not noise (all errors below are with the calibrate
   gap comes from the *swarm*, not the accounting: the implied capacity multiplier is 0.07–0.25,
   i.e. the volunteer pool ran 4–14× weaker than an assumed 8×H100 node. That is a plausible
   property of a heterogeneous donated-hardware swarm rather than a model error, and it recovers
-  an inf:train GPU-time ratio of 3.3–8.4× against a published ~4.5×.
+  an implied inf:train GPU-time ratio of 3.3–8.4×. (The paper's "~4.5×" is labelled an
+  inference:training *compute* ratio; our FLOP ratio is 0.19–0.20×, so either it counts
+  discarded/filtered generations or it is in fact a resource ratio. Not used as an anchor.)
 
 ## Monte-Carlo predictive intervals
 
@@ -105,22 +114,20 @@ so this is a direct proxy. Each anchor gets `Triangular(lo, mode, hi)`:
   that keeps comms intra-node stand in, overstating MFU at scale. Node-matched RL-like MFU falls
   hard with node count (8.9 B: 43 %→39 %→23 %→13 % at 1/8/32/64 nodes). Big models (32 B, 106 B)
   read off the **70–80 B** frontier, not 8.9 B — a 32 B is 60 % of the way (log-size) to 70 B and
-  its FSDP param-gather overhead scales with size (this corrected an earlier optimism that had
+  its sharded-parameter communication scales with size (this corrected an earlier optimism that had
   AReaL-32B on the 8.9 B frontier).
-- `0.85` is the clean-well-run-RL haircut off the nanotron ceiling. **Not fit to one point:**
-  prime-rl (38.46 / 45 = 0.85) *and* AReaL-7B (step-time-implied 34.1 / node-matched 40.0 = 0.85)
-  independently give it. **prime-rl is fully pinned** (`PINNED_MFU_TRAIN`), not just at the mode:
-  its 38.46 % is the run's own published, throughput-corroborated MFU, not an inferred haircut, so
-  varying it the same way as an estimate would overstate uncertainty on the one anchor where MFU
-  is actually known. Its triangular collapses to `(0.38, 0.38, 0.38)` — `random.triangular` returns
-  that constant every draw.
+- `0.85` is the clean-well-run-RL haircut off the nanotron ceiling, from prime-rl
+  (38.46 / 45 = 0.85). AReaL-7B, which used to give the same ratio, now implies 0.43 / 0.40 = 1.07
+  after the recompute correction, so 0.85 rests on one anchor and is if anything conservative for
+  tuned Megatron-Core trainers. **prime-rl is fully pinned** (`PINNED_MFU_TRAIN`): its 38.46 % is
+  the run's own published MFU, so its triangular collapses to `(0.38, 0.38, 0.38)`.
 - `lo = max(0.10, 0.5 × rl_best)` — the "underperforming but not broken" floor (RL frameworks are
   less tuned than nanotron; the competent-config spread bottoms near half-of-best).
 - `hi = 0.50` — FP8 / better-kernel upside over nanotron's bf16 (0.30 for the INTELLECT-3 MoE).
 - **Crucially anchored on nanotron (independent data), NOT on the step-time-implied MFU** from
   `solvers.solve_for_mfu`. The implied values (AReaL-14B 0.20, 32B 0.11) are derived from the very
   step times the MC validates against; centering the prior there would be circular and would let
-  the prior launder the FSDP residual. The prior deliberately sits *above* the implied MFU for the
+  the prior launder the large-scale residual. The prior deliberately sits *above* the implied MFU for the
   high-shard anchors — that gap is the residual.
 
 Triangular (not a smooth bell) because the nanotron top-configs are exactly that shape: a hard
@@ -162,19 +169,17 @@ verdict.)
 ### Results (n = 8,000, per-config trainer prior)
 
 Table A4 and the whiskers on chart 1a. Inside the 90 % interval (explained by input uncertainty
-alone): prime-rl (an exact point), AReaL-7B, AReaL-1.5B, INTELLECT-3. Outside (a real residual):
-INTELLECT-2 short/long, AReaL-14B, AReaL-32B.
+alone): prime-rl (an exact point), AReaL 1.5B / 7B / 14B, INTELLECT-3. Outside (a real residual):
+INTELLECT-2 short/long, AReaL-32B.
 
 Reading it: **prime-rl is an exact point match**, not merely "inside an interval" — both its trainer
 MFU and E[R] are pinned to the run's own published numbers, so its "interval" collapses to the
 deterministic point (1,377 s vs published 1,374 s, +0.2 %); a 1 % containment tolerance
 (`INSIDE_TOL`, see above) exists purely so this degenerate case reports correctly. AReaL-7B is
 covered by a genuinely sampled, non-degenerate interval — the method returns the right answer
-where we can check it either way. The **FSDP residual is unambiguous only at high shard**
-(14B/32B): their step-time-implied MFU (0.11–0.20) sits below even the ±band around their
-calibrated mode, so no plausible MFU reproduces them. AReaL-1.5B's milder gap *is* explainable as
-small-model inefficiency (memory-bound decode, low arithmetic intensity), which sharpens rather
-than weakens the story. **INTELLECT-2's near-zero interval is a result, not a glitch:** it is
+where we can check it either way. The **residual is unambiguous only for AReaL-32B**: its implied MFU (0.14) sits below the
+prior's band around 0.28, so no plausible MFU reproduces it. AReaL-1.5B's −12 % is small-model
+inefficiency (memory-bound decode, low arithmetic intensity). **INTELLECT-2's near-zero interval is a result, not a glitch:** it is
 broadcast-bound, and the broadcast time is weight-volume ÷ link-bandwidth — neither MFU nor E[R]
 touches it, so these priors cannot move the prediction at all; its residual is the heterogeneous
 swarm (the implied capacity multiplier, ~0.08, matches the independent capacity inverse-solve).
@@ -194,23 +199,19 @@ does not entertain 0.10 MFU for a well-run 64-GPU job, so it correctly flags the
 
 ## Honest limitations
 
-- **Under-prediction is the systematic direction, now smaller.** Every row is ≤0 (prime-rl and
-  AReaL-7B ≈ 0), but the residuals shrank from −15…−72 % (flat 0.40 MFU) to ≤−38 % except 32B
-  (−59 %) once realistic MFU is used. For feasibility work the remaining bias is *toward optimism*
-  (runs look faster/cheaper than reality), so headline feasibility numbers should be read with the
-  A-ii (FSDP penalty) / A-iii caveats attached.
+- **Under-prediction is the systematic direction.** Across the 8 original anchors and 14
+  NeMo-RL off-policy rows, the model is faster than the published run in 18 of 22 (AReaL-7B, at
+  +25 %, is the main exception). For feasibility work the bias is *toward optimism*, so headline
+  ceilings are upper bounds.
 - **Only two runs test the inference side.** prime-rl is update-bound, so its step time is
   insensitive to inference peak throughput; only rollout-bound runs (INTELLECT-3, AReaL-14B)
   exercise it, and both have confounds.
 - **E[R] is not published by AReaL.** Those four rows are validated by whether the E[R] that
   reproduces the published step is *plausible*, plus direct measurement where we could get it.
-- **AReaL inference TP degree is an assumption** (1/1/2/4 for 1.5B/7B/14B/32B), inferred from
-  memory fit. Results are stable for TP ≥ 2 but the 14B/32B verdicts are partly TP-assumption
-  dependent.
-- **The MC trainer prior rests on bf16 pretraining benchmarks.** nanotron has only ZeRO{0,1}
-  (no ZeRO-3/FSDP), and ZeRO-1 replicates params, so its MFU is if anything an *upper* bound on
-  the FSDP that RL frameworks use — which only strengthens the high-shard residual conclusion. It
-  is also H100 dense; MoE (INTELLECT-3) is extrapolated with a hand-set ×0.6 penalty, the weakest
+- **AReaL inference TP degree and trainer parallelism are assumptions** (TP 1/8/8/8 for
+  1.5B/7B/14B/32B in `presets.py`; Megatron-Core layout unpublished).
+- **The MC trainer prior rests on bf16 pretraining benchmarks.** nanotron has only ZeRO{0,1} and
+  is H100 dense; MoE (INTELLECT-3) is extrapolated with a hand-set ×0.6 penalty, the weakest
   link in the prior.
 
 ## Reproducing

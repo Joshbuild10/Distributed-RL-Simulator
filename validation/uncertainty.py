@@ -214,7 +214,7 @@ def print_mc_report(scenarios, n=MC_DRAWS, seed=0, width=126, mfu_prior="tri"):
               f"{mc['mean']:>9,.0f}{mc['p5']:>9,.0f}{mc['p95']:>9,.0f}{mc['spread']:>8.2f}"
               f"{erb:>10}{mc['bottleneck']:>16}{verdict:>20}")
     print("  'pub in 90% band' = does input uncertainty ALONE explain the gap? NO means a structural")
-    print("  residual (FSDP shard penalty, MoE/multi-turn re-prefill) survives the uncertainty.")
+    print("  residual (large-scale trainer penalty, MoE/multi-turn re-prefill) survives the uncertainty.")
     print("  p95/p5 ~ 1.0 is a RESULT, not a bug: a broadcast-bound anchor's step time is set by")
     print("  weight volume / link speed, which neither MFU nor E[R] touches -- so these priors")
     print("  cannot move it, and its residual cannot be attributed to them.")
@@ -222,9 +222,9 @@ def print_mc_report(scenarios, n=MC_DRAWS, seed=0, width=126, mfu_prior="tri"):
     print("  so it and the MC mode agree; MC mean can still sit below it via the independent mfu_inf.")
     if mfu_prior == "tri":
         print("\n  trainer-MFU prior (lo, mode=preset, hi) -- mode = 0.85 x Ultra-Scale-Playbook")
-        print("  node-matched RL-like best MFU (corroborated by prime-rl AND AReaL-7B); anchored on")
+        print("  node-matched RL-like best MFU (from prime-rl; AReaL-7B now implies ~1.07); anchored on")
         print("  nanotron NOT the step-time-implied MFU (circular), so it sits ABOVE implied for the")
-        print("  high-shard anchors and the gap is the FSDP residual the 'NO' verdicts flag:")
+        print("  high-shard anchors and the gap is the residual the 'NO' verdicts flag:")
         for lab, sc in scenarios:
             lo, mode, hi = mfu_train_tri(sc)
             tag = "  <- pinned (published MFU)" if sc.name in PINNED_MFU_TRAIN else ""

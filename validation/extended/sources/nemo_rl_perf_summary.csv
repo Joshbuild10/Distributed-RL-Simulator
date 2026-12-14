@@ -1,0 +1,77 @@
+release,release_date,table,algorithm,model,policy,t_max_seq,g_avg_seq_len,gpus,g_gbs,t_gbs,gen_tp_pp,train_par,tok_s_gpu,step_s,recipe
+v0.8.0,2026-11-06,H100 BF16,GRPO,DeepSeek V3,On policy,1536,712,256,512,512,"[32,1]","[1,1,16,16,n/a]",21.6,75.6,grpo-deepseek-v3-32n8g.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,DeepSeek V3,On policy,1536,719,512,512,512,"[32,1]","[1,1,32,16,n/a]",11.6,71.3,grpo-deepseek-v3-64n8g.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,DeepSeek V3,1-step Off,1536,728,512,512,512,"[32,1]","[1,1,16,16,n/a]",39.9,24,grpo-deepseek-v3-64n8g-async-1off.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,Qwen3-235B-A22B,On policy,8192,5699,128,512,512,"[16,1]","[2,2,16,8,n/a]",76.9,303,grpo-qwen3-235b-16n8g.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,Qwen3-235B-A22B,On policy,8192,5699,256,512,512,"[16,1]","[2,2,16,8,n/a]",48.6,240,grpo-qwen3-235b-32n8g.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,Qwen3-235B-A22B,1-step Off,8192,5699,256,512,512,"[8,1]","[4,1,16,8,n/a]",171,116,grpo-qwen3-235b-32n8g-async-1off.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,Qwen3-30B-A3B,On policy,4096,3199,32,2048,2048,"[2,1]","[1,1,8,1,n/a]",1532,138,grpo-qwen3-30ba3b-4n8g.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,Qwen3-30B-A3B,1-step Off,4096,3199,32,2048,2048,"[2,1]","[1,1,8,2,n/a]",1917,111,grpo-qwen3-30ba3b-4n8g-async-1off.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,Qwen3-30B-A3B,8-step Off,4096,3198,192,2048,512,"[2,1]","[1,1,8,1,n/a]",1064,33.1,grpo-qwen3-30ba3b-24n8g-async-8off.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,Qwen3-32B,1-step Off,4096,3253,64,2048,2048,"[4,1]","[4,1,1,4,n/a]",715,150,grpo-qwen3-32b-8n8g-async-1off.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,Qwen3-32B,On policy,4096,3250,32,2048,2048,"[4,1]","[4,1,1,4,n/a]",746,288,grpo-qwen3-32b-4n8g.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,Qwen3-30B-A3B,On policy,40960,7930,32,2048,512,"[2,1]","[4,8,8,1,n/a]",328,1572,grpo-qwen3-30ba3b-4n8g-40K.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,Nemotron-3-Super-120B-A12B,On policy,8192,3161,256,256,256,"[8,1]","[4,1,32,1,n/a]",44.4,74,grpo-nemotron3-super-120BA12B-32n8g.yaml
+v0.8.0,2026-11-06,H100 BF16,GRPO,Nemotron-3-Super-120B-A12B,1-step Off,8192,3253,256,256,256,"[8,1]","[4,1,32,1,n/a]",116,42.6,grpo-nemotron3-super-120BA12B-32n8g-async-1off.yaml
+v0.8.0,2026-11-06,H100 FP8,GRPO,DeepSeek V3,1-step Off,1536,739,512,512,512,"[16,1]","[1,1,16,16,n/a]",11.8,76.1,grpo-deepseek-v3-64n8g-fp8-async-1off.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,DeepSeek V3,On policy,1536,712,128,512,512,"[32,1]","[1,1,16,8,n/a]",50.5,64.7,grpo-deepseek-v3-32n4g.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,DeepSeek V3,On policy,1536,711,256,512,512,"[32,1]","[1,1,32,8,n/a]",28,58.3,grpo-deepseek-v3-64n4g.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,DeepSeek V3,1-step Off,1536,721,256,512,512,"[16,1]","[1,1,16,8,n/a]",107,15.5,grpo-deepseek-v3-64n4g-async-1off.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,Qwen3-235B-A22B,On policy,8192,5702,64,512,512,"[4,2]","[2,2,16,4,n/a]",141,333,grpo-qwen3-235b-16n4g.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,Qwen3-235B-A22B,On policy,8192,5729,128,512,512,"[4,2]","[2,2,16,4,n/a]",130,180,grpo-qwen3-235b-32n4g.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,Qwen3-235B-A22B,1-step Off,8192,5706,128,512,512,"[8,1]","[4,1,16,4,n/a]",277,98.2,grpo-qwen3-235b-32n4g-async-1off.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,Qwen3-30B-A3B,On policy,4096,3201,16,2048,2048,"[1,1]","[1,1,16,1,n/a]",2656,159,grpo-qwen3-30ba3b-4n4g.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,Qwen3-30B-A3B,1-step Off,4096,3200,16,2048,2048,"[1,1]","[1,1,8,1,n/a]",2031,208,grpo-qwen3-30ba3b-4n4g-async-1off.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,Qwen3-32B,1-step Off,4096,3261,32,2048,2048,"[1,1]","[2,1,1,1,n/a]",1528,141,grpo-qwen3-32b-8n4g-async-1off.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,Qwen3-32B,On policy,4096,3257,16,2048,2048,"[2,1]","[2,1,1,4,n/a]",1589,271,grpo-qwen3-32b-4n4g.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,Nemotron-3-Super-120B-A12B,On policy,8192,3186,128,256,256,"[4,1]","[2,1,16,1,n/a]",74.8,96.4,grpo-nemotron3-super-120BA12B-32n4g.yaml
+v0.8.0,2026-11-06,GB200 BF16,GRPO,Nemotron-3-Super-120B-A12B,1-step Off,8192,3232,128,256,256,"[4,1]","[2,1,16,1,n/a]",202,42.8,grpo-nemotron3-super-120BA12B-32n4g-async-1off.yaml
+v0.8.0,2026-11-06,GB200 MXFP8,GRPO,DeepSeek V3,1-step Off,1536,730,256,512,512,"[16,1]","[1,1,16,8,n/a]",111,15.1,grpo-deepseek-v3-64n4g-async-1off-mxfp8-rollout.yaml
+v0.8.0,2026-11-06,GB200 MXFP8,GRPO,Qwen3-235B-A22B,On policy,8192,5695,64,512,512,"[4,2]","[2,2,16,4,n/a]",122,393,grpo-qwen3-235b-16n4g-mxfp8-rollout.yaml
+v0.8.0,2026-11-06,GB200 MXFP8,GRPO,Qwen3-235B-A22B,1-step Off,8192,5688,128,512,512,"[4,1]","[4,1,16,4,n/a]",282,89.3,grpo-qwen3-235b-32n4g-async-1off-mxfp8-rollout.yaml
+v0.8.0,2026-11-06,GB200 MXFP8,GRPO,Qwen3-30B-A3B,1-step Off,4096,3197,16,2048,2048,"[1,1]","[1,1,8,1,n/a]",1819,232,grpo-qwen3-30ba3b-4n4g-async-1off-mxfp8-rollout.yaml
+v0.8.0,2026-11-06,GB200 MXFP8,GRPO,Qwen3-32B,1-step Off,4096,3244,32,2048,2048,"[1,1]","[2,1,1,1,n/a]",1506,142,grpo-qwen3-32b-8n4g-async-1off-mxfp8-rollout.yaml
+v0.8.0,2026-11-06,GB200 MXFP8,GRPO,Qwen3-32B,On policy,4096,3239,16,2048,2048,"[2,1]","[2,1,1,4,n/a]",1677,255,grpo-qwen3-32b-4n4g-mxfp8-rollout.yaml
+v0.8.0,2026-11-06,GB200 MXFP8,GRPO,Nemotron-3-Super-120B-A12B,On policy,8192,3155,128,256,256,"[4,1]","[2,1,16,1,n/a]",70.1,101,grpo-nemotron3-super-120BA12B-32n4g-mxfp8-rollout.yaml
+v0.8.0,2026-11-06,GB200 MXFP8,GRPO,Nemotron-3-Super-120B-A12B,1-step Off,8192,3201,128,256,256,"[4,1]","[2,1,16,1,n/a]",255,32.9,grpo-nemotron3-super-120BA12B-32n4g-async-1off-mxfp8-rollout.yaml
+v0.6.0,2026-04-30,H100 BF16,GRPO,DeepSeek V3,On policy,1536,701,256,512,512,"[32,1]","[1,1,16,16,n/a]",12.1,134,
+v0.6.0,2026-04-30,H100 BF16,GRPO,DeepSeek V3,On policy,1536,697,512,512,512,"[32,1]","[1,1,16,16,n/a]",7.24,111,
+v0.6.0,2026-04-30,H100 BF16,GRPO,DeepSeek V3,1-step Off,1536,710,512,512,512,"[32,1]","[1,1,16,16,n/a]",12.8,64.1,
+v0.6.0,2026-04-30,H100 BF16,GRPO,Qwen3-235B,On policy,8192,5698,128,512,512,"[16,1]","[2,2,16,8,n/a]",58.9,395,
+v0.6.0,2026-04-30,H100 BF16,GRPO,Qwen3-235B,On policy,8192,5713,256,512,512,"[16,1]","[2,2,16,8,n/a]",37.4,312,
+v0.6.0,2026-04-30,H100 BF16,GRPO,Qwen3-235B,1-step Off,8192,5721,256,512,512,"[8,1]","[4,1,16,8,n/a]",58.7,231,
+v0.6.0,2026-04-30,H100 BF16,GRPO,Qwen3-30B3A,On policy,4096,3203,32,2048,512,"[2,1]","[1,1,8,1,n/a]",1102,192,
+v0.6.0,2026-04-30,H100 BF16,GRPO,Qwen3-30B3A,1-step Off,4096,3201,32,2048,512,"[2,1]","[1,1,8,2,n/a]",1414,152,
+v0.6.0,2026-04-30,H100 BF16,GRPO,Qwen3-30B3A,8-step Off,4096,3206,192,2048,512,"[2,1]","[1,1,8,1,n/a]",1025,34.5,
+v0.6.0,2026-04-30,H100 FP8,GRPO,DeepSeek V3,1-step Off,1536,721,512,512,512,"[16,1]","[1,1,16,16,n/a]",14.1,59.2,
+v0.6.0,2026-04-30,GB200 BF16,GRPO,DeepSeek V3,On policy,1536,711,128,512,512,"[32,1]","[1,1,16,8,n/a]",30.2,108,
+v0.6.0,2026-04-30,GB200 BF16,GRPO,DeepSeek V3,On policy,1536,700,256,512,512,"[32,1]","[1,1,16,8,n/a]",16.4,98.7,
+v0.6.0,2026-04-30,GB200 BF16,GRPO,DeepSeek V3,1-step Off,1536,708,256,512,512,"[16,1]","[1,1,16,8,n/a]",26.7,61.7,
+v0.6.0,2026-04-30,GB200 BF16,GRPO,Qwen3-235B,On policy,8192,5709,64,512,512,"[8,1]","[2,2,16,4,n/a]",163,286,
+v0.6.0,2026-04-30,GB200 BF16,GRPO,Qwen3-235B,On policy,8192,5693,128,512,512,"[8,1]","[2,2,16,4,n/a]",67.4,345,
+v0.6.0,2026-04-30,GB200 BF16,GRPO,Qwen3-235B,1-step Off,8192,5705,128,512,512,"[8,1]","[4,1,16,4,n/a]",85.5,278,
+v0.6.0,2026-04-30,GB200 BF16,GRPO,Qwen3-30B3A,On policy,4096,3199,16,2048,512,"[1,1]","[1,1,16,1,n/a]",1910,221,
+v0.6.0,2026-04-30,GB200 BF16,GRPO,Qwen3-30B3A,1-step Off,4096,3197,16,2048,512,"[1,1]","[1,1,16,1,n/a]",1406,301,
+v0.5.0,2026-01-31,H100 BF16,GRPO,LLAMA3.1_8B,On policy,4096,1019,16,2048,512,"[1,1]","[1,1,1,1,1,2,n/a]",1581,92.8,grpo-llama3.1-8b-instruct-2n8g.yaml
+v0.5.0,2026-01-31,H100 BF16,GRPO,LLAMA3.1_8B,1-step Off,4096,1123,16,2048,512,"[1,1]","[1,1,1,1,1,1,n/a]",2478,64.8,grpo-llama3.1-8b-instruct-2n8g-async-1off.yaml
+v0.5.0,2026-01-31,H100 BF16,GRPO,DeepSeek V3,On policy,1536,744,256,512,512,"[32,1]","[1,1,16,16,n/a]",12.7,134,
+v0.5.0,2026-01-31,H100 BF16,GRPO,DeepSeek V3,1-step Off,1536,738,512,512,512,"[32,1]","[1,1,16,16,n/a]",13.1,64.9,
+v0.5.0,2026-01-31,H100 BF16,DAPO,DeepSeek V3,On policy,1536,974,512,512,512,"[64,1]","[8,4,32,8,n/a]",2.45,974,
+v0.5.0,2026-01-31,H100 BF16,GRPO,Qwen3-235B,On policy,8192,5700,128,512,512,"[16,1]","[2,2,16,8,n/a]",54.1,431,
+v0.5.0,2026-01-31,H100 BF16,GRPO,Qwen3-235B,1-step Off,8192,5707,256,512,512,"[8,1]","[4,1,16,8,n/a]",58.7,203,
+v0.5.0,2026-01-31,H100 BF16,GRPO,Qwen3-30B3A,On policy,4096,3196,32,2048,512,"[2,1]","[1,1,8,1,n/a]",1066,198,
+v0.5.0,2026-01-31,H100 BF16,GRPO,Qwen3-30B3A,1-step Off,4096,3201,32,2048,512,"[2,1]","[1,1,8,2,n/a]",1391,154,
+v0.5.0,2026-01-31,H100 BF16,GRPO,Qwen3-32B,On policy,4096,3251,32,2048,512,"[4,1]","[4,1,1,4,n/a]",571,376,
+v0.5.0,2026-01-31,H100 BF16,GRPO,Qwen3-32B,1-step Off,4096,3252,64,2048,512,"[4,1]","[4,1,1,4,n/a]",538,200,
+v0.5.0,2026-01-31,H100 FP8,GRPO,LLAMA3.1_8B,1-step Off,4096,1128,16,2048,512,"[1,1]","[1,1,1,1,1,1,n/a]",3052,53,grpo-llama3.1-8b-instruct-2n8g-fp8-async-1off.yaml
+v0.5.0,2026-01-31,H100 FP8,GRPO,DeepSeek V3,1-step Off,1536,761,512,512,512,"[16,1]","[1,1,16,16,n/a]",14.1,67.6,
+v0.5.0,2026-01-31,GB200 BF16,GRPO,LLAMA3.1_8B,On policy,4096,1066,8,2048,512,"[1,1]","[1,1,1,1,1,1,n/a]",3359,91,grpo-llama3.1-8b-instruct-2n4g.yaml
+v0.5.0,2026-01-31,GB200 BF16,GRPO,LLAMA3.1_8B,1-step Off,4096,1107,8,2048,512,"[1,1]","[1,1,1,1,1,1,n/a]",4463,71.1,grpo-llama3.1-8b-instruct-2n4g-async-1off.yaml
+v0.5.0,2026-01-31,GB200 BF16,GRPO,DeepSeek V3,On policy,1536,996,128,512,512,"[32,1]","[1,1,16,8,n/a]",34.3,128,
+v0.5.0,2026-01-31,GB200 BF16,GRPO,DeepSeek V3,1-step Off,1536,994,256,512,512,"[16,1]","[1,1,16,8,n/a]",31.7,64.5,
+v0.5.0,2026-01-31,GB200 BF16,GRPO,Qwen3-235B,On policy,8192,5711,64,512,512,"[8,1]","[2,2,16,4,n/a]",140,332,
+v0.5.0,2026-01-31,GB200 BF16,GRPO,Qwen3-235B,1-step Off,8192,5711,128,512,512,"[8,1]","[4,1,16,4,n/a]",87.9,268,
+v0.5.0,2026-01-31,GB200 BF16,GRPO,Qwen3-30B3A,On policy,4096,3198,16,2048,512,"[1,1]","[1,1,16,1,n/a]",1822,232,
+v0.5.0,2026-01-31,GB200 BF16,GRPO,Qwen3-30B3A,1-step Off,4096,3204,32,2048,512,"[1,1]","[1,1,16,1,n/a]",1558,136,
+v0.5.0,2026-01-31,GB200 BF16,GRPO,Qwen3-32B,On policy,4096,3253,16,2048,512,"[1,1]","[2,1,1,1,n/a]",1127,381,
+v0.5.0,2026-01-31,GB200 BF16,GRPO,Qwen3-32B,1-step Off,4096,3258,32,2048,512,"[1,1]","[2,1,1,1,n/a]",1025,210,
