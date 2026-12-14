@@ -36,7 +36,6 @@ from specs import Scenario, RLSpec, AlgoSpec, HWSpec, NetSpec, VerifySpec
 from feasibility.models import MODELS
 from feasibility.hardware import node_hw
 from validation.presets import QWQ32B
-from validation.extended.moe_decode import patched
 
 SRC = Path(__file__).with_name("sources")
 BASE_URL = "https://raw.githubusercontent.com/NVIDIA-NeMo/RL"
@@ -112,34 +111,28 @@ def scenario(row, rec, mfu_train=MFU_TRAIN, mfu_inf=MFU_INF, cv=CV, bw_eff=BW_EF
         notes="", published={"t_step": float(row["step_s"])})
 
 
-def predict(row, rec, moe_fix=True, tail=False, tail_frac=1.0, **kw):
-    """Model step time (s) and the binding stage.
+def predict(row, rec, expert_touch=True, **kw):
+    """Model step time (s), the binding stage and the full result.
 
-    moe_fix: expert-touch decode read (validation/extended/moe_decode.py).
-    tail:    OFF by default; diagnostic only, not part of the validation. It stretches the age-1 rollout as if
-             each batch ran to the length cap (tail_frac=1) with nothing else on the engines. NeMo-RL v0.8.0's
-             collector (async_utils/trajectory_collector.py) does start batches as cohorts: at weight version w
-             it may only start prompts for batch w+1 (_calculate_target_weights) and then pauses until the next
-             weight update (_should_pause_for_generation_limits), so each batch finishes at its longest
-             response. But with in-flight weight updates (on in every async recipe) batch w+1 starts as soon as
-             weights w land, while batch w is still draining, so two cohorts overlap and the step period is
-             ~max((D + U + refit)/2, U + refit, mean-length rollout), not D. Re-scored that way the tail adds
-             almost nothing (MoE median -49% vs -50% without it), so this multiplier overstates the effect by
-             up to ~2x (e.g. +33% on the single-wave H100 Qwen3-235B row)."""
+    expert_touch=False drops the MoE routing fields, so decode reads only p_active per step (the model before
+    ModelSpec.decode_read_params; kept to show what that term changes).
+
+    Not modelled: the length tail. NeMo-RL's collector starts each batch as a cohort (at weight version w it
+    only starts prompts for w+1 and then pauses), so a batch ends at its longest response. With in-flight
+    weight updates (on in every async recipe) batch w+1 starts while batch w drains, the two overlap, and
+    re-scoring that way moves the MoE median by ~1 point (-49% vs -50%). A cap-length tail with nothing
+    overlapping it would be an upper bound of up to ~2x the rollout, and is not used."""
     sc = scenario(row, rec, **kw)
-    with patched(moe_fix):
-        r = model.simulate(sc)
-    roll = r.ro.t_rollout
-    if tail and int(rec["max_age"]) <= 1:
-        f = 1.0 + tail_frac * (sc.rl.max_response_len / sc.rl.response_len_mean - 1.0) / max(1.0, r.ro.n_waves)
-        roll *= f
-    stages = {"rollout": roll + r.t_verify, "update": r.t_update, "broadcast": r.t_bc}
+    if not expert_touch:
+        sc = replace(sc, model=replace(sc.model, p_routed=0.0, n_experts=0, experts_per_tok=0))
+    r = model.simulate(sc)
+    stages = {"rollout": r.ro.t_rollout + r.t_verify, "update": r.t_update, "broadcast": r.t_bc}
     t = max(stages.values()) if sc.algo.k_broadcast >= 1 else sum(stages.values())
     return t, max(stages, key=stages.get), r
 
 
 def mc(row, rec, n=300, seed=0):
-    """90 % interval of the +fix prediction over the unpublished inputs, with the same priors as
+    """90 % interval of the prediction over the unpublished inputs, with the same priors as
     validation/uncertainty.py where they overlap -- trainer MFU ~ Tri(0.6*mode, mode, 0.5), inference MFU
     ~ U(0.10, 0.40) -- plus the inputs that bind the decode-bound MoE rows: HBM bandwidth efficiency
     ~ U(0.6, 0.9) and response-length cv ~ U(0.2, 0.6). E[R] is published (G-avg) and pinned.
@@ -154,7 +147,7 @@ def mc(row, rec, n=300, seed=0):
 
 
 def offpolicy(release=RELEASE, with_mc=True):
-    """The scored set: async (off-policy) GRPO rows, +fix point (no length tail) and (optionally) the MC interval."""
+    """The scored set: async (off-policy) GRPO rows, point prediction and (optionally) the MC interval."""
     out = []
     for r, rec in rows(release):
         if not rec["async_grpo"]:
@@ -204,17 +197,17 @@ STALE = {("H100 FP8", "DeepSeek V3", "1-step Off", 512)}
 def report(release=RELEASE):
     print(f"NeMo-RL {release} GRPO perf summary vs model (MFU {MFU_TRAIN}/{MFU_INF}, bw_eff {BW_EFF}, "
           f"prompt {PROMPT_LEN} tok implied by on-policy tok/s, E[R] = G-avg)")
-    print(f"{'row':45s}{'pub s':>8s}{'as-is':>8s}{'+fix':>8s}{'+tail*':>8s}  binds    err(as-is/+fix/+tail*)   (*diagnostic upper bound, not scored)")
+    print(f"{'row':45s}{'pub s':>8s}{'model':>8s}{'p_act*':>8s}  binds    err(model/p_act*)   "
+          "(*decode reads p_active only: shows the expert-touch term)")
     res = []
     for r, rec in rows(release):
-        a, _, _ = predict(r, rec, moe_fix=False, tail=False)
-        b, _, _ = predict(r, rec, moe_fix=True, tail=False)
-        c, bind, _ = predict(r, rec, moe_fix=True, tail=True)
+        b, bind, _ = predict(r, rec)
+        a, _, _ = predict(r, rec, expert_touch=False)
         pub = r["step_s"]
-        e = [(x - pub) / pub * 100 for x in (a, b, c)]
+        e = [(x - pub) / pub * 100 for x in (b, a)]
         res.append((r, rec, e))
         flag = " stale" if (r["table"], r["model"], r["policy"], int(r["gpus"])) in STALE else ""
-        print(f"{_label(r):45s}{pub:8.1f}{a:8.1f}{b:8.1f}{c:8.1f}  {bind:8s} {e[0]:+5.0f} {e[1]:+5.0f} {e[2]:+5.0f}{flag}")
+        print(f"{_label(r):45s}{pub:8.1f}{b:8.1f}{a:8.1f}  {bind:8s} {e[0]:+5.0f} {e[1]:+5.0f}{flag}")
     off = [x for x in res if x[1]["async_grpo"]]
     print("\nSummary, off-policy rows (default set; on-policy colocated rows above are excluded):")
     subsets = [
@@ -226,7 +219,7 @@ def report(release=RELEASE):
         sel = [e for r, rec, e in off if f(r)]
         if sel:
             cells = "  ".join(f"{n} {st.median(x[i] for x in sel):+4.0f}% [{min(x[i] for x in sel):+.0f}..{max(x[i] for x in sel):+.0f}]"
-                              for i, n in enumerate(("as-is", "+fix", "+fix+tail*")))
+                              for i, n in enumerate(("model", "p_active-only")))
             print(f"  {lab:26s} n={len(sel):2d}  {cells}")
     return res
 

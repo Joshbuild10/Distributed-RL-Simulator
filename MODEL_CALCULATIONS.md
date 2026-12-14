@@ -24,7 +24,7 @@ BW_HBM = η_bw  * BW_HBM^pk        (code: bw * bw_eff)
 | `N_tot`, `N_act` | Total params; params active per token (decoder layers only) | `p_total`, `p_active` |
 | `N_head` | Unembedding params = `D * V` | `p_head` |
 | `M_tot`, `M_act` | Weight bytes, `b_w * N_tot` and `b_w * N_act` | `mem_weights_inf` (= `M_tot`) |
-| `M_dec` | Weight bytes read per decoded token, `b_w * min(N_act + N_head, N_tot)` (`≈ M_act` in the paper's main text) | `mem_weights_decode` |
+| `M_dec(s̄)` | Weight bytes read per decode step with `s̄` sequences in flight: `b_w * min(N_act + N_head, N_tot)` for dense; MoE adds the experts the batch touches (§3) | `mem_weights_decode` |
 | `L`, `D`, `V` | Layers; hidden dimension; vocabulary | `n_layers`, `d_model`, `vocab` |
 | `n_q`, `n_kv`, `d_h` | Query heads; KV heads; head dimension | `n_q_heads`, `n_kv_heads`, `head_dim` |
 | `A`, `A_dec` | Attention coefficient `n_q * L * D_att / 2`, for prefill/training and for decode (`= n_q * d_h * L` for MHA) | `attn_coef`, `attn_coef_decode` |
@@ -141,12 +141,22 @@ T_dec   = R * max(M_dec / BW_grp,  s̄ * C_tok / F_grp)          (t_decode = max
 C_tok   = C_dec / R = 2 * N_act + 4 * A_dec * L̄                 FLOP per decoded token
 C_dec   = 2 * N_act * R + 4 * A_dec * (P * R + E[R^2] / 2)      (c_decode)
 ```
-- The weight term `R * M_dec / BW_grp` (`t_dec_mem`) is **independent of batch occupancy**: a group pays
-  the full weight-streaming cost per token whether it serves one sequence or a hundred. It falls only
-  with `t` (more pooled bandwidth) — this is the term that sets the decentralised ceiling.
-- MoE decode reads the active path plus the head, clamped at `N_tot` so a dense model doesn't
-  double-count its head; HBM capacity above still holds every expert, and KV traffic stays dense
-  (deviation 2).
+- The weight term `R * M_dec / BW_grp` (`t_dec_mem`) is, for a dense model, **independent of batch
+  occupancy**: a group pays the full weight-streaming cost per token whether it serves one sequence or a
+  hundred. It falls only with `t` (more pooled bandwidth) — this is the term that sets the decentralised
+  ceiling.
+- MoE decode reads every routed expert that any of the step's `s̄` tokens selects (`ModelSpec.decode_read_params`).
+  With `N_exp` routed-expert params, `E` experts per layer and top-`k` routing, assumed uniform:
+  ```
+  f(s̄)     = 1 - (1 - k/E)^s̄                                   fraction of routed experts touched
+  M_dec(s̄) = b_w * min( (N_act - N_exp*k/E) + N_head + N_exp*f(s̄),  N_tot )
+  ```
+  `M_dec(1) = b_w * (N_act + N_head)`, the dense formula, so the latency floor (one sequence per node) is
+  unchanged; by `s̄ ≈ 64` the read is 8–17× that (Qwen3-30B-A3B 8×, Qwen3-235B 10×, DeepSeek-V3 16×), close
+  to `M_tot`. Uniform routing touches the most distinct experts, so this is an upper bound for real
+  (skewed) routing. Shared experts and dense layers sit in the always-read part. Models without routing
+  fields (`p_routed = 0`) fall back to the dense formula. HBM capacity above still holds every expert,
+  and KV traffic stays dense (deviation 2).
 - Decode attention sums `4 * A_dec * s` over positions `s = P .. P + R`; the causal halving is already in
   that sum, so the coefficient is 4, not `c_causal`.
 - MLA (`attention = "mla"`) runs decode *absorbed*: scores and values are taken against the `r_kv`-wide

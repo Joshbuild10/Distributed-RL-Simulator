@@ -271,12 +271,6 @@ def rollout_terms(s: Scenario) -> RolloutTerms:
     # All params need to fit in HBM so memory is based on p_total.
     mem_weights_inf = a.b_weights_inf * m.p_total
 
-    # Each decode token reads only the active weights.
-    # Note that multiple experts can be activated over generation and may increase memory requirements
-    # Clamped at total params to avoid double counting the head when p_active + p_head > p_total
-    mem_weights_decode = min(a.b_weights_inf * (m.p_active + m.p_head),
-                             a.b_weights_inf * m.p_total)
-
     # A group is inf_tp nodes holding one shared copy of the weights/KV cache. Only viable with fast interconnect between nodes.
     # NOTE: To add tensor parallel degree automatically inferred
     tp = max(1, hw.inf_tp)
@@ -347,6 +341,11 @@ def rollout_terms(s: Scenario) -> RolloutTerms:
 
     n_waves = math.ceil(n_flight / max(seq_par * active_groups, 1)) if seq_par else float("inf")
     seqs_per_wave = n_flight / (active_groups * n_waves) if seq_par else float("inf")
+
+    # Weights read per decode step. Dense: the active weights + head, whatever the batch. MoE: the step's
+    # seqs_per_wave tokens each pick k of E experts per layer, so it reads every expert any of them picks
+    # (ModelSpec.decode_read_params), rising from p_active (one sequence) towards p_total.
+    mem_weights_decode = a.b_weights_inf * m.decode_read_params(seqs_per_wave if seq_par else 1)
 
     # Time calculations (per wave)
     t_dec_comp = (c_decode * seqs_per_wave) / grp_flops if seq_par else float("inf")

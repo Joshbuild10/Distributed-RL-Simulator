@@ -28,7 +28,9 @@ GLM45_AIR = ModelSpec(  # INTELLECT-3 base: 106B total / 12B active
     name="GLM-4.5-Air (MoE 106B/12B)", is_moe=True,
     p_total=106e9, p_active=12e9,
     d_model=4096, n_layers=46, n_q_heads=96, n_kv_heads=8, head_dim=128,
-    vocab=151552, tied_embeddings=False)
+    vocab=151552, tied_embeddings=False,
+    # 45 MoE layers (first_k_dense_replace 1), 128 experts top-8 + 1 shared, d_expert 1408
+    p_routed=45 * 128 * 3 * 4096 * 1408, n_experts=128, experts_per_tok=8)
 
 # For prime-rl
 # Architecture description: https://huggingface.co/Qwen/Qwen3-4B/blob/main/config.json

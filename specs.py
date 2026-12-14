@@ -29,12 +29,35 @@ class ModelSpec:
     qk_rope_dim: int = 0            # D_r: decoupled RoPE key width, shared across heads (64)
     qk_nope_dim: int = 0            # D_k: per-head key width rebuilt from the latent (128)
     v_head_dim: int = 0             # D_v: per-head value width (128)
+    # MoE routing, for the decode weight read (decode_read_params). A decode step over s sequences reads
+    # every routed expert any of their tokens selects, not just one token's k. Left at 0, decode reads
+    # p_active per step (exact for dense models; a lower bound for MoE).
+    p_routed: float = 0.0           # N_exp: routed-expert params, all MoE layers (shared experts excluded)
+    n_experts: int = 0              # E: routed experts per MoE layer
+    experts_per_tok: int = 0        # k: routed experts each token selects (top-k)
 
     def __post_init__(self):
         assert self.attention in ("mha", "mla"), f"unknown attention {self.attention!r}"
         if self.attention == "mla":
             assert min(self.kv_lora_rank, self.qk_rope_dim, self.qk_nope_dim, self.v_head_dim) > 0, \
                 "MLA needs kv_lora_rank, qk_rope_dim, qk_nope_dim and v_head_dim"
+        if self.p_routed:
+            assert self.is_moe and 0 < self.experts_per_tok <= self.n_experts, "routing needs 0 < k <= E on an MoE"
+            assert self.p_routed * self.experts_per_tok / self.n_experts < self.p_active, "routed share exceeds p_active"
+
+    def decode_read_params(self, s: float) -> float:
+        """Weight params one serving group reads per decode step with s sequences in flight.
+
+        Under uniform top-k routing each layer's routed experts are touched with probability
+        f(s) = 1 - (1 - k/E)^s, so the read is the always-active params plus f(s) of the routed ones:
+            (p_active - N_exp*k/E) + p_head + N_exp*f(s),   clamped at p_total.
+        f(1) = k/E gives p_active + p_head (one token); f -> 1 as s grows (every expert). Uniform routing
+        touches the most distinct experts, so for real (skewed) routing this is an upper bound."""
+        read = self.p_active + self.p_head
+        if self.p_routed and s > 1:
+            k_E = self.experts_per_tok / self.n_experts
+            read += self.p_routed * ((1.0 - (1.0 - k_E) ** s) - k_E)
+        return min(read, self.p_total)
 
     @property
     def p_head(self) -> float:

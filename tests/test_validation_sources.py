@@ -1,27 +1,22 @@
-"""Offline integrity checks for the extended validation data (validation/sources, validation/extended/moe_decode.py).
+"""Offline integrity checks for the extended validation data (validation/extended/sources) and the MoE decode read.
 
 The network check against the upstream files is `python -m validation.extended.nemo_rl --check-sources`."""
-from specs import AlgoSpec
 from feasibility.models import MODELS
-from validation.extended import moe_decode, nemo_rl as N
+from validation.extended import nemo_rl as N
+from validation.presets import GLM45_AIR
 
 
-def test_moe_read_reduces_to_model_py_at_one_sequence():
-    a = AlgoSpec()
-    for m in MODELS.values():
-        base = min(a.b_weights_inf * (m.p_active + m.p_head), a.b_weights_inf * m.p_total)
-        assert abs(moe_decode.decode_read_bytes(m, a, 1) - base) <= 1e-9 * base
-        assert moe_decode.decode_read_bytes(m, a, 4096) <= a.b_weights_inf * m.p_total * (1 + 1e-12)
-        if not m.is_moe:
-            assert moe_decode.decode_read_bytes(m, a, 4096) == base
-
-
-def test_patch_is_scoped():
-    import model
-    before = model.rollout_terms
-    with moe_decode.patched():
-        assert model.rollout_terms is moe_decode.ROLLOUT_TERMS_FIXED
-    assert model.rollout_terms is before
+def test_moe_read_reduces_to_active_at_one_sequence():
+    """decode_read_params: p_active + head at s = 1, monotone in s, capped at p_total; dense ignores s."""
+    for m in list(MODELS.values()) + [GLM45_AIR]:
+        one = min(m.p_active + m.p_head, m.p_total)
+        assert abs(m.decode_read_params(1) - one) <= 1e-9 * one
+        reads = [m.decode_read_params(s) for s in (1, 8, 64, 4096)]
+        assert reads == sorted(reads) and reads[-1] <= m.p_total
+        if m.is_moe:
+            assert m.p_routed and reads[-1] > 2 * reads[0], m.name
+        else:
+            assert reads[-1] == one
 
 
 def test_perf_rows_agree_with_their_recipes():

@@ -3,8 +3,8 @@
     python -m validation.extended.run            # everything below (~1 min)
     python -m validation.extended.nemo_rl --check-sources   # re-download NeMo-RL tables + recipes and diff (network)
 
-Nothing here changes model.py, validation/presets.py or the paper figures. The MoE decode correction is
-applied only where a section says '+fix' (validation/extended/moe_decode.py).
+Nothing here changes model.py, validation/presets.py or the paper figures. MoE decode reads every expert the
+batch touches (ModelSpec.decode_read_params); 'p_active-only' rows drop that term for comparison.
 """
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ import model
 from validation import presets as P
 from validation.extended import nemo_rl as N
 from validation.extended import anchors as X
-from validation.extended.moe_decode import patched
 
 
 def _err(pred, pub):
@@ -54,9 +53,8 @@ def intellect3_fix():
     section("INTELLECT-3 (GLM-4.5-Air MoE) with and without the expert-touch decode read")
     sc = P.intellect3()
     for fix in (False, True):
-        with patched(fix):
-            r = model.simulate(sc)
-        print(f"  {'+fix ' if fix else 'as-is'}  t_step {r.t_step:6.0f} s vs 1,500 ({_err(r.t_step, 1500):+.0f}%), bottleneck "
+        r = model.simulate(sc if fix else replace(sc, model=replace(sc.model, p_routed=0.0, n_experts=0, experts_per_tok=0)))
+        print(f"  {'expert-touch ' if fix else 'p_active-only'}  t_step {r.t_step:6.0f} s vs 1,500 ({_err(r.t_step, 1500):+.0f}%), bottleneck "
               f"{r.bottleneck}; rollout {r.stages['rollout+verify']:.0f} s, update {r.t_update:.0f} s, "
               f"seqs/wave {r.ro.seqs_per_wave:.0f}")
 
@@ -94,9 +92,9 @@ def scorecard():
     for r_, rec in N.rows():
         if not rec["async_grpo"]:
             continue
-        t, _, _ = N.predict(r_, rec, moe_fix=True, tail=False)
+        t, _, _ = N.predict(r_, rec)
         out.append((f"NeMo-RL {r_['table']} {r_['model']} {r_['policy']} {int(r_['gpus'])}",
-                    "MoE" if N.MODEL[r_["model"]].is_moe else "dense", t, r_["step_s"], "new (+fix)"))
+                    "MoE" if N.MODEL[r_["model"]].is_moe else "dense", t, r_["step_s"], "NeMo-RL"))
     for lab, cls, t, pub, src in out:
         print(f"  {lab:52s} {cls:5s} model {t:7.0f} s  pub {pub:7.0f} s  {_err(t, pub):+5.0f}%   {src}")
     for cls in ("dense", "MoE"):
