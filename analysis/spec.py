@@ -102,7 +102,7 @@ SECTION_NOTES = {
          "heavy-tailed (3e: cv 0.3-1.6, mean above median, p95 ~2-3x the mean). The model carries that "
          "spread exactly through E[R^2] = E[R]^2 (1 + cv^2), so cv = 1.6 inflates the attention and KV "
          "terms 3.6x. Agentic episodes (3c) are the multi-turn regime the single-turn model does not yet "
-         "represent. Method and full findings: experiments/RESPONSE_LENGTH_MEASUREMENT.md.",
+         "represent. Method and full findings: experiments/response_lengths/RESPONSE_LENGTH_MEASUREMENT.md.",
     "A": "The per-run detail behind the charts. The tables follow the configuration above: their titles name "
          "the model and GPU, and their GPU columns the GPU type.",
 }

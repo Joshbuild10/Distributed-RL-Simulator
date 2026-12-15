@@ -1,0 +1,580 @@
+"""Local side of the RunPod campaign: plan and pre-register the model's predictions, then compare them with
+what the pods measured. Runs on the laptop. Raw pod data lives in experiments/runpod/runs/<id>/ (copied back
+with scp, not tracked); `archive` writes the compact, tracked copy in experiments/runpod/data/, which every
+command reads when runs/ is absent (e.g. a fresh clone).
+
+    python experiments/runpod/analyse.py plan [--price 3.0]       # predicted step, memory fit and cost of every run
+    python experiments/runpod/analyse.py predict [ids] [--force]  # pre-register (writes predictions/<id>.json)
+    python experiments/runpod/analyse.py compare <id>             # measured vs predicted, per stage
+    python experiments/runpod/analyse.py decode                   # E1a vLLM sweep vs the decode roofline
+    python experiments/runpod/analyse.py split                    # measured step vs gen:train split, vs the solver
+    python experiments/runpod/analyse.py summary                  # every compared run in one table
+    python experiments/runpod/analyse.py archive                  # runs/ -> data/ (compact copy for git)
+
+Scenario mapping follows validation/extended/nemo_rl.scenario (same MFU 0.40 train / 0.30 inference,
+bw_eff 0.85, cv 0.35 prior, 400 GB/s in-cluster broadcast, recomp_old=1 for the reference/old-policy
+forward) so a RunPod row and a published NeMo-RL row are scored identically. Nothing here is fitted: the
+'implied' factors in `compare` are read-outs, not inputs.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import glob
+import gzip
+import shutil
+import hashlib
+import json
+import math
+import re
+import statistics as st
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
+
+import model  # noqa: E402
+from specs import ModelSpec, Scenario, RLSpec, AlgoSpec, HWSpec, NetSpec, VerifySpec  # noqa: E402
+from feasibility.models import MODELS  # noqa: E402
+from feasibility.hardware import node_hw  # noqa: E402
+from validation.extended.nemo_rl import QWEN3_32B, PROMPT_LEN, RECIPES  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
+from specs import ModelSpec  # noqa: E402
+
+
+@contextmanager
+def patched(on=True):
+    """on=False: decode reads p_active only (the model before ModelSpec.decode_read_params), for comparison."""
+    orig = ModelSpec.decode_read_params
+    if not on:
+        ModelSpec.decode_read_params = lambda self, s: min(self.p_active + self.p_head, self.p_total)
+    try:
+        yield
+    finally:
+        ModelSpec.decode_read_params = orig
+import runs  # noqa: E402
+
+RAW = HERE / "runs"             # raw pod data, copied back from /workspace/runs (not tracked)
+ARCHIVE = HERE / "data"         # compact tracked copy (`archive`)
+DATA = RAW if RAW.is_dir() else ARCHIVE
+
+
+def _read(f: Path) -> str | None:
+    """Text of f, or of f.gz (the archive gzips the large files); None if neither exists."""
+    if f.exists():
+        return f.read_text()
+    gz = f.with_name(f.name + ".gz")
+    return gzip.decompress(gz.read_bytes()).decode() if gz.exists() else None
+PRED = HERE / "predictions"
+MFU_TRAIN, MFU_INF, BW_EFF, CV, NET_BW = 0.40, 0.30, 0.85, 0.35, 400e9
+WARMUP = 2                      # steps discarded
+
+# Qwen3 dense (HF config.json; p_active = non-embedding params, the repo's convention)
+SPECS = {
+    "Qwen/Qwen3-0.6B": ModelSpec(name="Qwen3-0.6B", is_moe=False, p_total=0.6e9, p_active=0.44e9, d_model=1024,
+                                 n_layers=28, n_q_heads=16, n_kv_heads=8, head_dim=128, vocab=151936,
+                                 tied_embeddings=True),
+    "Qwen/Qwen3-1.7B": ModelSpec(name="Qwen3-1.7B", is_moe=False, p_total=1.7e9, p_active=1.4e9, d_model=2048,
+                                 n_layers=28, n_q_heads=16, n_kv_heads=8, head_dim=128, vocab=151936,
+                                 tied_embeddings=True),
+    "Qwen/Qwen3-4B": ModelSpec(name="Qwen3-4B", is_moe=False, p_total=4.02e9, p_active=3.6e9, d_model=2560,
+                               n_layers=36, n_q_heads=32, n_kv_heads=8, head_dim=128, vocab=151936,
+                               tied_embeddings=True),
+    "Qwen/Qwen3-8B": ModelSpec(name="Qwen3-8B", is_moe=False, p_total=8.19e9, p_active=6.95e9, d_model=4096,
+                               n_layers=36, n_q_heads=32, n_kv_heads=8, head_dim=128, vocab=151936),
+    "Qwen/Qwen3-14B": ModelSpec(name="Qwen3-14B", is_moe=False, p_total=14.8e9, p_active=13.2e9, d_model=5120,
+                                n_layers=40, n_q_heads=40, n_kv_heads=8, head_dim=128, vocab=151936),
+    "Qwen/Qwen3-32B": QWEN3_32B,
+    "Qwen/Qwen3-30B-A3B": MODELS["Qwen3-30B-A3B"],
+}
+PRICE = {"H100": 3.0, "H200": 4.0, "B200": 6.0}   # $/GPU-hour, rough RunPod on-demand; override with --price
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Scenario + prediction
+# ---------------------------------------------------------------------------------------------------------
+# vLLM's gpu_memory_utilization: the share of HBM it takes (weights + KV cache). A run setting, not a fit:
+# the quickstart sets 0.6, the v0.8.0 perf recipes 0.8, `vllm bench` defaults to 0.9.
+GEN_MEM_UTIL = {"grpo_math_1B.yaml": 0.6}
+GEN_MEM_UTIL_PERF, DECODE_MEM_UTIL = 0.8, 0.9
+
+
+def inf_hw_kwargs(gpu, tp, util):
+    kw = node_hw(gpu, tp)
+    kw["node_hbm"] *= util
+    return kw
+
+
+# grpo_math_1B.yaml (the quickstart, DTensor trainer) is not in the perf-recipe table
+QUICK_DEFAULTS = dict(vllm_tp=1, prompts_per_step=32, gens_per_prompt=16, train_gbs=512, max_total_seq=512, act_ckpt=0)
+
+
+def recipe_val(run, field, rec_key):
+    v = getattr(run, field)
+    if v is not None:
+        return v
+    rec = RECIPES.get(("v0.8.0", run.recipe))
+    return rec[rec_key] if rec else QUICK_DEFAULTS[rec_key]
+
+
+def scenario(run: runs.Run, er: float, cv: float = CV, mfu_train=MFU_TRAIN, mfu_inf=MFU_INF, bw_eff=BW_EFF,
+             net_bw=NET_BW, gen_gpus=None, prompt_len=None) -> Scenario:
+    pl = round(prompt_len) if prompt_len else PROMPT_LEN
+    gen = gen_gpus if gen_gpus is not None else run.gen_gpus
+    n_tr = run.gpus - gen
+    tp = int(recipe_val(run, "gen_tp", "vllm_tp"))
+    P, G = int(recipe_val(run, "prompts", "prompts_per_step")), int(recipe_val(run, "gens", "gens_per_prompt"))
+    gbs = int(recipe_val(run, "train_gbs", "train_gbs"))
+    max_seq = int(recipe_val(run, "max_seq", "max_total_seq"))
+    ckpt = int(bool(recipe_val(run, "act_ckpt", "act_ckpt")))
+    gpn_tr = min(run.gpn, n_tr)
+    return Scenario(
+        name=f"runpod {run.id}", model=SPECS[run.model],
+        rl=RLSpec(P, G, pl, er, cv, max_seq - pl, oversample_override=1.0),
+        algo=AlgoSpec(recomp_act=ckpt, recomp_old=1, opt_steps=max(1, P * G // gbs), seqs_per_micro_per_gpu=1.0,
+                      k_broadcast=1, k_rollout=max(1, run.max_age),
+                      # FP8 rollout: 1-byte weights, 2x tensor throughput (as validation/extended/nemo_rl.py maps it)
+                      **(dict(b_weights_inf=1.0, tput_mult_inf=2.0) if getattr(run, "gen_precision", None) == "fp8" else {})),
+        train_hw=HWSpec("train", n_nodes=n_tr // gpn_tr, gpus_per_node=gpn_tr, mfu=mfu_train, penalty_para=1.0,
+                        n_shard=n_tr, **node_hw(run.gpu, gpn_tr)),
+        inf_hw=HWSpec("inf", n_nodes=gen // tp, gpus_per_node=tp, mfu=mfu_inf, bw_eff=bw_eff,
+                      **inf_hw_kwargs(run.gpu, tp, GEN_MEM_UTIL.get(run.recipe, GEN_MEM_UTIL_PERF))),
+        net=NetSpec(bandwidth=net_bw, latency=0.01),
+        verify=VerifySpec(mode="rule", seconds_per_rollout=0.01, n_verifier_workers=1024))
+
+
+def sim(run, er, cv=CV, moe_fix=True, **kw) -> dict:
+    sc = scenario(run, er, cv, **kw)
+    with patched(moe_fix):
+        r = model.simulate(sc)
+    P, G = sc.rl.prompts_per_batch, sc.rl.responses_per_prompt
+    return dict(t_step=r.t_step, rollout=r.stages["rollout+verify"], update=r.t_update, broadcast=r.t_bc,
+                bottleneck=r.bottleneck, train_fits=r.mem.fits, train_mem_gb=r.mem.total / sc.train_hw.gpus_per_node / 1e9,
+                inf_fits=r.ro.model_fits, seq_par=r.ro.seq_par, n_waves=r.ro.n_waves, decode_bound=r.ro.decode_bound,
+                vol_bc=r.vol_bc, tok_s_gpu=P * G * (sc.rl.prompt_len + er) / (r.t_step * run.gpus))
+
+
+def code_hash() -> str:
+    h = hashlib.sha256()
+    for p in ("model.py", "specs.py", "validation/extended/nemo_rl.py"):
+        h.update((ROOT / p).read_bytes())
+    h.update(Path(__file__).read_bytes())
+    return h.hexdigest()[:16]
+
+
+def er_grid(run):
+    hi = int(recipe_val(run, "max_seq", "max_total_seq")) - PROMPT_LEN
+    return [round(500 * (hi / 500) ** (i / 11)) for i in range(12)]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# plan / predict
+# ---------------------------------------------------------------------------------------------------------
+def cmd_plan(a):
+    print(f"Model as of code hash {code_hash()}; E[R] = each run's er_guess; cost = (overhead + steps x step) x GPUs x price\n")
+    print(f"{'id':<11}{'GPUs':>5} {'gen:tr':>6} {'E[R]':>6} {'step s':>7} {'roll':>6} {'upd':>6} {'bc':>5}  "
+          f"{'bound':<15}{'trainGB/GPU':>12} {'fits':>5} {'seq_par':>8} {'min':>5} {'$':>6}")
+    tot = {}
+    for r in runs.R:
+        if not r.predict:
+            continue
+        try:
+            p = sim(r, r.er_guess, moe_fix=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"{r.id:<11} model error: {e}")
+            continue
+        over = 15 if r.nodes > 1 else 10
+        mins = over + r.steps * p["t_step"] / 60
+        cost = mins / 60 * r.gpus * (a.price or PRICE.get(r.gpu, 3.0))
+        tot[r.phase] = tot.get(r.phase, 0) + cost
+        fits = ("ok" if p["train_fits"] else "OOM?") + ("" if p["inf_fits"] else "/inf")
+        print(f"{r.id:<11}{r.gpus:>5} {r.gen_gpus:>2}:{r.train_gpus:<3} {r.er_guess:>6.0f} {p['t_step']:>7.0f} "
+              f"{p['rollout']:>6.0f} {p['update']:>6.0f} {p['broadcast']:>5.1f}  {p['bottleneck']:<15}"
+              f"{p['train_mem_gb']:>12.0f} {fits:>5} {p['seq_par']:>8} {mins:>5.0f} {cost:>6.0f}")
+    print("\nGPU-time by phase (runs only; add setup/debug time):", ", ".join(f"{k} ${v:.0f}" for k, v in tot.items()))
+    print("Model trainer memory is ZeRO-3 at 12 B/param + activations; Megatron keeps fp32 grads (~18 B/param), so "
+          "'ok' within ~25% of 80 GB is marginal.")
+
+
+def cmd_predict(a):
+    PRED.mkdir(exist_ok=True)
+    ids = a.ids or [r.id for r in runs.R if r.predict]
+    h = code_hash()
+    for i in ids:
+        run = runs.get(i)
+        out = PRED / f"{i}.json"
+        if out.exists() and not a.force:
+            print(f"{i}: already pre-registered ({json.loads(out.read_text())['code_hash']}); --force to redo")
+            continue
+        grid = er_grid(run)
+        curves = {}
+        for fix in ([True, False] if SPECS[run.model].is_moe else [True]):
+            pts = [sim(run, er, moe_fix=fix) for er in grid]
+            curves["fix" if fix else "nofix"] = {k: [p[k] for p in pts] for k in ("t_step", "rollout", "update", "broadcast")}
+        out.write_text(json.dumps(dict(id=i, code_hash=h, date=dt.datetime.now().isoformat(timespec="seconds"),
+                                       run=asdict(run), cv=CV, er_grid=grid, curves=curves), indent=1))
+        mid = sim(run, run.er_guess)
+        print(f"{i}: pre-registered at {h}; at E[R]={run.er_guess:.0f} step {mid['t_step']:.0f}s ({mid['bottleneck']})")
+
+
+def interp(grid, ys, x):
+    if x <= grid[0]:
+        return ys[0]
+    for (x0, y0), (x1, y1) in zip(zip(grid, ys), zip(grid[1:], ys[1:])):
+        if x <= x1:
+            f = (math.log(x) - math.log(x0)) / (math.log(x1) - math.log(x0))
+            return y0 + f * (y1 - y0)
+    return ys[-1]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# measured data
+# ---------------------------------------------------------------------------------------------------------
+# stage -> regexes tried in order against the TensorBoard tags (first match wins; printed so it can be checked)
+TAGS = {
+    "step":       [r"timing/train/total_step_time$", r"total_step_time$", r"step_time$"],
+    # Async runs don't log a generation duration (only exposed_generation, the trainer's wait). The batch's slowest
+    # trajectory is the rollout-stage proxy; exact when the batch is one generation cohort (single wave).
+    "generation": [r"^train/trajectory_duration_s/max$", r"timing/train/generation$", r"(^|/)generation$"],
+    "gen_exposed": [r"timing/train/exposed_generation$"],
+    "logprob":    [r"timing/train/policy_and_reference_logprobs$", r"logprob"],
+    "train":      [r"timing/train/policy_training$", r"policy_training"],
+    "refit":      [r"timing/train/prepare_for_generation/total$", r"timing/train/weight_sync$"],   # colocated / async
+    "er":         [r"mean_gen_tokens_per_sample$", r"gen.*tokens.*mean", r"mean.*gen.*len"],
+    "er_std":     [r"std_gen_tokens_per_sample$", r"gen.*tokens.*std"],
+    "tok_s_gpu":  [r"^performance/tokens_per_sec_per_gpu$"],   # (prompt + generated) x samples / step / all GPUs
+}
+
+
+CUMULATIVE = {"starve": "efficiency/idle/buffer_starvation_s", "pause": "efficiency/idle/generation_limit_pause_s"}
+
+
+def per_step_increase(series: dict) -> list:
+    """Steady-step increments of a cumulative counter."""
+    steps = sorted(series)
+    inc = [series[b] - series[a] for a, b in zip(steps, steps[1:])]
+    return inc[max(0, WARMUP - 1):] or inc
+
+
+def load_metrics(d: Path) -> dict:
+    by = {}
+    for line in (_read(d / "metrics.jsonl") or "").splitlines():
+        if line.strip():
+            e = json.loads(line)
+            by.setdefault(e["tag"], {})[e["step"]] = e["value"]
+    return by
+
+
+def pick(by: dict, stage: str):
+    for rx in TAGS[stage]:
+        hits = sorted(t for t in by if re.search(rx, t))
+        if hits:
+            return hits[0]
+    return None
+
+
+def steady(series: dict) -> list:
+    steps = sorted(series)
+    return [series[s] for s in steps[WARMUP:]] or [series[s] for s in steps]
+
+
+def med_iqr(xs):
+    if not xs:
+        return float("nan"), float("nan")
+    q = st.quantiles(xs, n=4) if len(xs) > 1 else [xs[0]] * 3
+    return st.median(xs), q[2] - q[0]
+
+
+def length_stats(d: Path, run) -> dict | None:
+    """Per-sample lengths (pod/extract_lengths.py -> lengths.jsonl), steady steps only. Runs the extractor on
+    the copied logs if the pod didn't."""
+    f = d / "lengths.jsonl"
+    if _read(f) is None and any(d.rglob("train_data_step*.jsonl")):
+        import subprocess
+        subprocess.run([sys.executable, str(HERE / "pod" / "extract_lengths.py"), str(d)], check=False)
+    text = _read(f)
+    if text is None:
+        return None
+    rows = [json.loads(x) for x in text.splitlines() if x.strip()]
+    steps = sorted({r["step"] for r in rows})
+    keep = set(steps[WARMUP:]) or set(steps)
+    rows = [r for r in rows if r["step"] in keep]
+    if not rows:
+        return None
+    g = sorted(r["gen"] for r in rows)
+    pr = [r["prompt"] for r in rows if r["prompt"] is not None]
+    max_seq = int(recipe_val(run, "max_seq", "max_total_seq"))
+    mean = st.mean(g)
+    cens = sum(1 for r in rows if r["prompt"] is not None and r["gen"] >= max_seq - r["prompt"] - 1) / len(rows)
+    per = {}
+    for r in rows:
+        per.setdefault(r["step"], []).append(r["gen"])
+    tail = st.mean(max(v) / st.mean(v) for v in per.values() if st.mean(v) > 0)
+    q = lambda p: g[min(len(g) - 1, int(p * len(g)))]  # noqa: E731
+    return dict(n=len(g), steps=len(per), er=mean, cv=st.pstdev(g) / mean if mean else 0.0, p50=q(0.5),
+                p95=q(0.95), max=g[-1], prompt=st.mean(pr) if pr else None, censored=cens, tail_max_over_mean=tail)
+
+
+def gpu_summary(d: Path) -> dict:
+    rows = []
+    for f in d.glob("gpu_*.csv"):
+        with open(f) as fh:
+            rows += [r for r in csv.DictReader(fh, skipinitialspace=True)]
+    if not rows:
+        return {}
+    rows = rows[len(rows) // 10:]                       # drop start-up (model load)
+    num = lambda k: [float(r[k]) for r in rows if r.get(k, "").replace(".", "", 1).isdigit()]  # noqa: E731
+    p, u, m = num("power_w"), num("util_gpu"), num("mem_used_mib")
+    return dict(power_w_mean=st.mean(p) if p else None, power_w_p95=sorted(p)[int(0.95 * len(p))] if p else None,
+                util_mean=st.mean(u) if u else None, mem_gb_max=max(m) / 1024 if m else None)
+
+
+def cmd_compare(a):
+    d = DATA / a.id
+    if _read(d / "metrics.jsonl") is None:
+        sys.exit(f"{d}/metrics.jsonl missing: copy the run back (scp) and check export_tb.py ran")
+    run = runs.Run(**json.loads((d / "run.json").read_text())) if (d / "run.json").exists() else runs.get(a.id)
+    by = load_metrics(d)
+    meas, used = {}, {}
+    for stage in TAGS:
+        t = pick(by, stage)
+        if t:
+            used[stage] = t
+            meas[stage] = med_iqr(steady(by[t]))
+    print(f"== {run.id}: {run.model}, {run.gpus}x {run.gpu}, gen {run.gen_gpus} : train {run.train_gpus}   "
+          f"({len(steady(by[used['step']])) if 'step' in used else '?'} steady steps)")
+    print("tags used:", ", ".join(f"{k}={v}" for k, v in used.items()))
+    missing = [k for k in ("step", "generation", "train", "er") if k not in used]
+    if missing:
+        print(f"!! no tag for {missing}: look at {d/'tags.txt'} and extend TAGS in analyse.py")
+    L = length_stats(d, run)
+    prompt = None
+    if L:
+        er, cv, prompt = L["er"], L["cv"], L["prompt"]
+        print(f"lengths from {L['n']} samples over {L['steps']} steady steps: E[R] {er:.0f}, cv {cv:.2f}, "
+              f"p50 {L['p50']:.0f}, p95 {L['p95']:.0f}, max {L['max']:.0f}; prompt "
+              f"{prompt if prompt is None else round(prompt)}; censored at cap {100 * L['censored']:.1f}%; "
+              f"per-step max/mean {L['tail_max_over_mean']:.2f}")
+        if "er" in meas and abs(meas["er"][0] / er - 1) > 0.05:
+            print(f"  !! TensorBoard mean {meas['er'][0]:.0f} differs from the per-sample mean by >5%: check "
+                  f"lengths_meta.json (which field was read)")
+        if L["censored"] > 0.05:
+            print("  !! >5% of samples hit the length cap: E[R] is a lower bound for the policy's real length")
+    else:
+        er = meas["er"][0] if "er" in meas else run.er_guess
+        cv = meas["er_std"][0] / er if "er_std" in meas and er else CV
+        print(f"E[R] {er:.0f}" + (" (TensorBoard mean)" if "er" in meas else " (NOT measured: er_guess)") +
+              f", cv {cv:.2f}" + (" (TensorBoard std)" if "er_std" in meas else " (prior)") +
+              "  [no per-sample lengths]")
+
+    if "gen_exposed" in meas:                      # async run: which side waited?
+        st_ = med_iqr(per_step_increase(by[CUMULATIVE["starve"]]))[0] if CUMULATIVE["starve"] in by else float("nan")
+        print(f"async: trainer waited {meas['gen_exposed'][0]:.1f} s/step for rollouts (exposed generation); "
+              f"buffer starvation {st_:.1f} s/step -> measured binding stage: "
+              f"{'ROLLOUT' if meas['gen_exposed'][0] > 0.1 * meas['step'][0] else 'UPDATE (generation hidden)'}")
+        print(f"  rollout = slowest trajectory per batch ({used.get('generation')}): a lower bound on the batch's "
+              f"generation time if it needed more than one wave")
+    m_upd = sum(meas[k][0] for k in ("logprob", "train") if k in meas) or float("nan")
+    m = dict(t_step=meas.get("step", (float("nan"),))[0], rollout=meas.get("generation", (float("nan"),))[0],
+             update=m_upd, broadcast=meas.get("refit", (float("nan"),))[0])
+    # Rollout-bound async run: the collector already generates the next batch(es) alongside this one, so a
+    # trajectory's wall time overstates the per-batch generation time; the step time IS the batch's rollout time
+    if "gen_exposed" in meas and meas["gen_exposed"][0] > 0.1 * m["t_step"]:
+        print(f"  rollout-bound: rollout taken as the step time ({m['t_step']:.0f} s); slowest trajectory "
+              f"{m['rollout']:.0f} s overlaps the next batch's generation")
+        m["rollout"] = m["t_step"]
+    preds = {}
+    for fix in ([True, False] if SPECS[run.model].is_moe else [True]):
+        preds["now" + ("" if fix else " nofix")] = sim(run, er, cv, moe_fix=fix, prompt_len=prompt)
+    pre = PRED / f"{run.id}.json"
+    if pre.exists():
+        pj = json.loads(pre.read_text())
+        c = pj["curves"]["fix"]
+        preds["pre-reg"] = {k: interp(pj["er_grid"], c[k], er) for k in c}   # at the pre-registered cv/prompt
+        if pj["code_hash"] != code_hash():
+            print(f"note: model changed since pre-registration ({pj['code_hash']} -> {code_hash()}); both shown")
+    else:
+        print("note: no pre-registration for this run")
+
+    print(f"\n{'stage':<10}{'measured':>10}" + "".join(f"{k:>14}" for k in preds) + "   meas/pred(now)")
+    for k in ("t_step", "rollout", "update", "broadcast"):
+        row = f"{k:<10}{m[k]:>10.1f}" + "".join(f"{p[k]:>14.1f}" for p in preds.values())
+        print(row + f"   {m[k] / preds['now'][k]:.2f}x")
+    p0 = preds["now"]
+    tps = meas["tok_s_gpu"][0] if "tok_s_gpu" in meas else None
+    sc = scenario(run, er, cv, prompt_len=prompt)
+    tps_c = sc.rl.size_batch * (sc.rl.prompt_len + er) / (m["t_step"] * run.gpus)
+    print(f"\ntok/s/GPU: measured {tps or tps_c:.0f}" + ("" if tps else " (computed)") + f", model {p0['tok_s_gpu']:.0f}")
+    if run.published:
+        pb = run.published
+        print(f"published (NeMo): {pb['t_step']} s/step, {pb.get('tok_s_gpu')} tok/s/GPU at G-avg {pb.get('g_avg')}"
+              f"  -> ours/published step {m['t_step'] / pb['t_step']:.2f}x")
+    print("\nread-outs (not fitted; valid only for the stage's binding resource):")
+    print(f"  trainer MFU implied   {MFU_TRAIN * p0['update'] / m['update']:.3f}   (assumed {MFU_TRAIN}; "
+          f"{run.train_gpus} trainer GPUs)")
+    print(f"  rollout scale implied {p0['rollout'] / m['rollout']:.2f}x of assumed "
+          f"{'bw_eff ' + str(BW_EFF) if p0['decode_bound'] == 'memory' else 'mfu_inf ' + str(MFU_INF)} "
+          f"(decode {p0['decode_bound']}-bound, {p0['n_waves']:.1f} waves, seq_par {p0['seq_par']})")
+    if m["broadcast"] == m["broadcast"] and m["broadcast"] > 0:
+        print(f"  refit bandwidth       {p0['vol_bc'] / m['broadcast'] / 1e9:.1f} GB/s effective "
+              f"({p0['vol_bc'] / 1e9:.0f} GB moved; model assumes {NET_BW / 1e9:.0f} GB/s)")
+    # The archive has no 1 Hz GPU logs: keep the power summary from the last compare
+    g = gpu_summary(d) or (json.loads((d / "compare.json").read_text()).get("gpu", {})
+                           if (d / "compare.json").exists() else {})
+    if g:
+        print(f"  GPU board power       mean {g['power_w_mean']:.0f} W, p95 {g['power_w_p95']:.0f} W; util "
+              f"{g['util_mean']:.0f}%; peak mem {g['mem_gb_max']:.0f} GB")
+    res = dict(id=run.id, er=er, cv=cv, prompt=prompt, lengths=L, measured=m, predicted=preds, gpu=g, tags=used,
+               published=run.published, code_hash=code_hash())
+    (d / "compare.json").write_text(json.dumps(res, indent=1, default=str))
+
+
+# ---------------------------------------------------------------------------------------------------------
+# decode sweep
+# ---------------------------------------------------------------------------------------------------------
+def cmd_decode(a):
+    files = sorted(glob.glob(str(DATA / "decode" / "*.json")))
+    if not files:
+        sys.exit(f"no results in {DATA/'decode'}")
+    print(f"{'model':<22}{'tp':>3}{'out':>7}{'n':>6}{'meas tok/s':>12}{'pred peak':>11}{'pred exp':>10}"
+          f"{'meas/peak':>11}{'bound':>8}{'waves':>7}")
+    for f in files:
+        mt = re.match(r"(.+)_tp(\d+)_out(\d+)_n(\d+)(?:_q(\w+?))?(?:_kv(\w+?))?\.json", Path(f).name)
+        if not mt:
+            continue
+        name, tp, out, n = mt.group(1), *map(int, mt.groups()[1:4])
+        quant, kvd = mt.group(5), mt.group(6)
+        prec = dict(b_weights_inf=1.0, tput_mult_inf=2.0) if quant == "fp8" else {}
+        if kvd == "fp8":
+            prec["b_kv"] = 1.0
+        hf = f"Qwen/{name}"
+        if hf not in SPECS:
+            continue
+        j = json.loads(Path(f).read_text())
+        meas = n * out / j["elapsed_time"]                 # output tokens/s (the random dataset forces length)
+        row = []
+        for prov in ("peak", "expected"):
+            for fix in ([True, False] if SPECS[hf].is_moe else [True]):
+                sc = Scenario(
+                    name="decode", model=SPECS[hf],
+                    rl=RLSpec(n, 1, 512, out, 0.0, out, prefix_caching=False, oversample_override=1.0),
+                    algo=AlgoSpec(kv_provisioning=prov, **prec),
+                    train_hw=HWSpec("t", 1, gpus_per_node=8, **node_hw("H100", 8)),
+                    inf_hw=HWSpec("inf", 1, gpus_per_node=tp, mfu=MFU_INF, bw_eff=BW_EFF,
+                                  **inf_hw_kwargs("H100", tp, DECODE_MEM_UTIL)),
+                    net=NetSpec(bandwidth=NET_BW), verify=VerifySpec())
+                with patched(fix):
+                    ro = model.rollout_terms(sc)
+                row.append((prov, fix, n * out / ro.t_rollout, ro))
+        peak = row[0]
+        exp = next(r for r in row if r[0] == "expected" and r[1])
+        extra = ""
+        if SPECS[hf].is_moe:
+            nofix = next(r for r in row if r[0] == "peak" and not r[1])
+            extra = f"   (no MoE fix: {nofix[2]:.0f}, meas/that {meas / nofix[2]:.2f})"
+        name_v = name + (f" q{quant}" if quant else "") + (f" kv{kvd}" if kvd else "")
+        print(f"{name_v:<22}{tp:>3}{out:>7}{n:>6}{meas:>12.0f}{peak[2]:>11.0f}{exp[2]:>10.0f}{meas / peak[2]:>11.2f}"
+              f"{peak[3].decode_bound:>8}{peak[3].n_waves:>7.1f}{extra}")
+    print("\nmeas = n x out / elapsed (prefill included on both sides). 'peak' sizes KV for max context, 'expected' "
+          "for the mean in-flight footprint; vLLM's paged KV sits between.")
+
+
+# ---------------------------------------------------------------------------------------------------------
+# split sweep
+# ---------------------------------------------------------------------------------------------------------
+SPLIT = ["s4b-g2", "d4b", "s4b-g6", "s4b-g7"]
+
+
+def cmd_split(a):
+    meas = {}
+    for i in SPLIT:
+        c = DATA / i / "compare.json"
+        if c.exists():
+            j = json.loads(c.read_text())
+            meas[runs.get(i).gen_gpus] = (j["measured"]["t_step"], j["er"])
+    if not meas:
+        sys.exit("run `compare` on the split runs first")
+    er = st.mean(v[1] for v in meas.values())
+    base = runs.get("d4b")
+    print(f"Qwen3-4B, 8 GPUs, mean measured E[R] {er:.0f}\n{'gen':>4}{'train':>6}{'measured s':>12}{'model s':>10}  bound")
+    best_m = min(meas, key=lambda g: meas[g][0])
+    pred = {}
+    for g in range(1, 8):
+        try:
+            p = sim(base, er, gen_gpus=g)
+        except Exception:  # noqa: BLE001
+            continue
+        pred[g] = p["t_step"]
+        mm = f"{meas[g][0]:>12.0f}" if g in meas else f"{'':>12}"
+        print(f"{g:>4}{8 - g:>6}{mm}{p['t_step']:>10.0f}  {p['bottleneck']}")
+    best_p = min(pred, key=pred.get)
+    print(f"\noptimal split: measured gen={best_m} (of those run), model gen={best_p}")
+
+
+def cmd_summary(a):
+    print(f"{'id':<12}{'E[R]':>6}{'meas s':>8}{'pred s':>8}{'ratio':>7}{'roll':>7}{'upd':>7}{'bc':>7}{'W/GPU':>7}")
+    for c in sorted(DATA.glob("*/compare.json")):
+        j = json.loads(c.read_text())
+        m, p = j["measured"], j["predicted"]["now"]
+        r = lambda k: m[k] / p[k] if p[k] else float("nan")  # noqa: E731
+        w = (j.get("gpu") or {}).get("power_w_mean")
+        print(f"{j['id']:<12}{j['er']:>6.0f}{m['t_step']:>8.0f}{p['t_step']:>8.0f}{r('t_step'):>7.2f}"
+              f"{r('rollout'):>7.2f}{r('update'):>7.2f}{r('broadcast'):>7.2f}{(w or float('nan')):>7.0f}")
+    print("ratio columns = measured / predicted (current model)")
+
+
+# ---------------------------------------------------------------------------------------------------------
+# archive: compact copy of finished runs for git
+# ---------------------------------------------------------------------------------------------------------
+KEEP = ["run.json", "timing.json", "env.txt", "overrides.txt", "recipe.yaml", "tags.txt", "compare.json",
+        "lengths_meta.json"]
+
+
+def cmd_archive(a):
+    """runs/<id> -> data/<id> for every finished, compared run: small files as-is, metrics without the Ray GPU
+    monitor series (the 1 Hz GPU log is summarised in compare.json), per-sample lengths gzipped. Plus the
+    decode sweep results. Raw logs, rollout dumps and GPU traces stay in runs/."""
+    if not RAW.is_dir():
+        sys.exit(f"no {RAW}: nothing to archive")
+    n = 0
+    for d in sorted(p for p in RAW.iterdir() if p.is_dir()):
+        if d.name.startswith("decode"):
+            files = sorted(d.glob("*.json"))
+            if files:
+                (ARCHIVE / d.name).mkdir(parents=True, exist_ok=True)
+                for f in files:
+                    shutil.copy2(f, ARCHIVE / d.name / f.name)
+                print(f"{d.name}: {len(files)} result files")
+            continue
+        if not ((d / "DONE").exists() and (d / "compare.json").exists()):
+            continue                                     # failed or never compared: stays local
+        out = ARCHIVE / d.name
+        out.mkdir(parents=True, exist_ok=True)
+        for k in KEEP:
+            if (d / k).exists():
+                shutil.copy2(d / k, out / k)
+        m = [x for x in (d / "metrics.jsonl").read_text().splitlines() if x.strip() and '"tag": "ray/' not in x]
+        (out / "metrics.jsonl").write_text("\n".join(m) + "\n")
+        if (d / "lengths.jsonl").exists():
+            (out / "lengths.jsonl.gz").write_bytes(gzip.compress((d / "lengths.jsonl").read_bytes(), mtime=0))
+        n += 1
+        print(f"{d.name}: archived")
+    size = sum(f.stat().st_size for f in ARCHIVE.rglob("*") if f.is_file())
+    print(f"{n} runs -> {ARCHIVE} ({size / 1e6:.1f} MB)")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("plan"); s.add_argument("--price", type=float)
+    s = sub.add_parser("predict"); s.add_argument("ids", nargs="*"); s.add_argument("--force", action="store_true")
+    s = sub.add_parser("compare"); s.add_argument("id")
+    sub.add_parser("decode"); sub.add_parser("split"); sub.add_parser("summary"); sub.add_parser("archive")
+    a = ap.parse_args()
+    {"plan": cmd_plan, "predict": cmd_predict, "compare": cmd_compare, "decode": cmd_decode,
+     "split": cmd_split, "summary": cmd_summary, "archive": cmd_archive}[a.cmd](a)

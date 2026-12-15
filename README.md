@@ -62,7 +62,7 @@ to the headline numbers, re-record them with `python -m tests.invariants --write
 | `feasibility/` | the solver: `hardware` (GPU families, export and power caps), `targets` (RL budgets, thresholds), `models`, `config` (`FeasConfig`), `solver` (min cluster, optimal split, max compute, required link) |
 | `analysis/` | every figure and table: `scenarios` → `sweep` → `figures/` → `render` (matplotlib, ERA theme) → `build` (exports, dashboard); `app.py` is the explorer |
 | `validation/` | published-run presets, inverse calibration, Monte-Carlo intervals; `REPORT.md` reads the results |
-| `experiments/` | measurement scripts (response lengths, oversampling, agentic traces) and their write-ups |
+| `experiments/` | measurements behind the free parameters: `response_lengths/` (E[R], agentic traces), `oversampling/` (omega), `compute_estimates/` (published-run FLOP reconstructions), `runpod/` (NeMo-RL / vLLM runs on rented H100s vs the model) |
 | `results/` | build outputs only: dashboard, figures, tables (regenerate with `python -m analysis build`) |
 | `data/` | inputs: `reasoning_models.csv` (published reasoning models, the provenance of the RL budgets) and `lengths/` (measured response-length summaries behind section 3 and E[R]) |
 | `tests/` | pytest suite and the invariant gate (`invariants.py`, `golden.json`) |
@@ -73,4 +73,5 @@ to the headline numbers, re-record them with `python -m tests.invariants --write
 - `MODEL_CALCULATIONS.md`: every equation the code computes, with notation and code identifiers.
 - `SIMULATOR_MAP.md`: spec-to-code map, deliberate deviations, and the known-gaps register.
 - `validation/REPORT.md`: what the validation results mean.
-- `experiments/*.md`: how each free parameter was measured.
+- `experiments/README.md`: index of the measurement campaigns; each folder's `.md` says how a parameter was measured.
+- `experiments/runpod/RESULTS.md`: measured RL step times and decode throughput on H100s, against the model.

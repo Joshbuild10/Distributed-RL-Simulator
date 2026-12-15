@@ -143,7 +143,7 @@ reported but not charted).
 
 Put the summary JSON in `data/lengths/` (`lengths_io.py` reads every schema the measurement scripts
 write) and add it to the model lists at the top of `analysis/figures/lengths.py`. Raw traces stay in
-`experiments/lengths/`, which is not tracked.
+`experiments/response_lengths/raw/`, which is not tracked.
 
 ## Test
 

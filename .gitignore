@@ -9,14 +9,17 @@ model_output.txt
 *.txt
 !requirements.txt
 !analysis/fonts/OFL.txt
-# research code is tracked; raw traces (experiments/lengths/, ~140 MB) and old CLI outputs are not
-experiments/*
-!experiments/*.py
-!experiments/*.md
-!experiments/golden.json
-!experiments/oversampling.json
-# RunPod profiling campaign: local-only for now (plan, scripts, pod data)
-experiments/runpod/
+# experiments: scripts, write-ups and small summaries are tracked; raw outputs are not
+experiments/*/raw/
+experiments/response_lengths/*.json
+experiments/response_lengths/*.html
+experiments/response_lengths/.qwen_tokenizer.json
+# RunPod: raw pod copies, result bundles and SSH keys stay local; data/ is the compact tracked archive
+experiments/runpod/runs/
+experiments/runpod/*.tgz
+experiments/runpod/*key*
+experiments/runpod/id_*
+!experiments/runpod/data/**/*.txt
 data/*
 !data/reasoning_models.csv
 !data/lengths/

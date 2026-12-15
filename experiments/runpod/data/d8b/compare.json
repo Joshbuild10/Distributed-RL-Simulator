@@ -1,0 +1,65 @@
+{
+ "id": "d8b",
+ "er": 3233.336376953125,
+ "cv": 0.34611501877487827,
+ "prompt": 109.419091796875,
+ "lengths": {
+  "n": 20480,
+  "steps": 10,
+  "er": 3233.336376953125,
+  "cv": 0.34611501877487827,
+  "p50": 3961.0,
+  "p95": 4029.0,
+  "max": 4047.0,
+  "prompt": 109.419091796875,
+  "censored": 0.61943359375,
+  "tail_max_over_mean": 1.2530787238490106
+ },
+ "measured": {
+  "t_step": 306.8949279785156,
+  "rollout": 259.3576354980469,
+  "update": 303.85168647766113,
+  "broadcast": 0.20983823388814926
+ },
+ "predicted": {
+  "now": {
+   "t_step": 285.0190433236318,
+   "rollout": 285.0190433236318,
+   "update": 259.48070802543015,
+   "broadcast": 0.05095,
+   "bottleneck": "rollout+verify",
+   "train_fits": true,
+   "train_mem_gb": 44.283902112,
+   "inf_fits": true,
+   "seq_par": 80,
+   "n_waves": 7,
+   "decode_bound": "memory",
+   "vol_bc": 16380000000.0,
+   "tok_s_gpu": 3002.0383989867123
+  },
+  "pre-reg": {
+   "t_step": 287.0496560925056,
+   "rollout": 287.0496560925056,
+   "update": 260.4915530602702,
+   "broadcast": 0.05095
+  }
+ },
+ "gpu": {
+  "power_w_mean": 552.7925638480282,
+  "power_w_p95": 699.77,
+  "util_mean": 77.93758084408748,
+  "mem_gb_max": 79.052734375
+ },
+ "tags": {
+  "step": "timing/train/total_step_time",
+  "generation": "train/trajectory_duration_s/max",
+  "gen_exposed": "timing/train/exposed_generation",
+  "logprob": "timing/train/policy_and_reference_logprobs",
+  "train": "timing/train/policy_training",
+  "refit": "timing/train/weight_sync",
+  "er": "train/mean_gen_tokens_per_sample",
+  "tok_s_gpu": "performance/tokens_per_sec_per_gpu"
+ },
+ "published": null,
+ "code_hash": "d0f44921deefff57"
+}
