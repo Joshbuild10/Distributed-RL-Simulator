@@ -132,7 +132,7 @@ def totals(cfg, response_len=None, n_ep=None):
     t = {key: v * n_ep for key, v in ps.items() if key not in ("attn_frac", "policy_update_1x")}
     t["total"] = t["rollout_policy"] + t["reference_scoring"] + t["policy_update"]
     # value-model contribution (ratio-scaled: mirrors policy update + one scoring pass)
-    ratio = (cfg["value_params"] - 2 * model.d_model * model.vocab) / model.p_active_layers
+    ratio = (cfg["value_params"] - 2 * model.d_model * model.vocab) / model.p_active
     t["value_flops"] = ratio * (t["policy_update"] + t["reference_scoring"])
     raw = cfg["n_gpus"] * GPU_PEAK_BF16 * cfg["wall_h"] * 3600
     return t, raw, ps["attn_frac"]
@@ -141,8 +141,8 @@ def totals(cfg, response_len=None, n_ep=None):
 def sixnd_check(cfg, response_len, n_ep):
     """Independent 6ND estimate: 6*N_active*trained_tokens*K (fwd+bwd) + 2ND generation."""
     m = cfg["model"]; ctx = cfg["prompt"] + response_len
-    train = 6 * m.p_active_layers * n_ep * ctx * cfg["k"]
-    gen = 2 * m.p_active_layers * n_ep * response_len
+    train = 6 * m.p_active * n_ep * ctx * cfg["k"]
+    gen = 2 * m.p_active * n_ep * response_len
     return train + gen
 
 
