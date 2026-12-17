@@ -1,6 +1,7 @@
 # RunPod profiling plan: measured RL steps vs the model
 
-Local-only (gitignored with the rest of `experiments/runpod/`). Step-by-step instructions: `README.md`.
+The plan as written before session A; kept for the reasoning behind the runs. What was run and found:
+`RESULTS.md`. Step-by-step instructions: `README.md`.
 Run list: `python experiments/runpod/runs.py list`. Predicted step times and cost: `python experiments/runpod/analyse.py plan`.
 
 ## Goal
@@ -28,14 +29,14 @@ code) before any GPU time is bought.
 |---|---|---|---|
 | A | 2× H100 SXM pod | `e0a`, `e0b`, decode sweep | smoke tests, all setup debugging, model downloads, E1a |
 | B | 8× H100 SXM pod | `d8b` first, then `d4b d14b s4b-g2 s4b-g6 s4b-g7 l8b` | dense sweep, split sweep, long context |
-| C | 4× 8 H100 Instant Cluster | `m30-4n m30-3n d32b-4n d8b-2n m30-4n-tcp` | NeMo reproduction, MoE, dense 32B, node scaling, TCP |
+| C | 4× 8 H100 Instant Cluster | `m30-4n d32b-4n m30-4n-tcp`, then `m30-3n d8b-2n` with node 3 on batch-1 decode latency (TP4/TP8, 32B + 72B); unattended via `pod/cluster_night.sh` | NeMo reproduction, MoE, dense 32B, node scaling, TCP, decode latency |
 | D (optional) | 8× H200 pod | `d8b-h200` + decode | GPU family: HBM-bandwidth scaling |
 
 Why the MoE runs are all multi-node: Qwen3-30B-A3B's trainer needs the recipe's 16 GPUs (EP8 × PP2); 8 H100s
 can't hold its weights + fp32 grads + Adam. A single node is dense-only. The 3-node MoE run keeps the recipe's
 trainer and halves the generation pool, so with m30-4n it isolates rollout scaling.
 
-Protocol: 12 steps per run (6 for the TCP run); steps 1–2 discarded (compile, CUDA graphs, cache warm-up); median
+Protocol: 12 steps per run (session C: 8, the window NeMo averages for its published table; 6 for the TCP run); steps 1–2 discarded (compile, CUDA graphs, cache warm-up); median
 and IQR of the rest per stage; validation and checkpointing off; fixed recipe seed. Container tag, NeMo commit,
 driver, package versions and GPU SKU recorded per run (`env.txt`).
 
@@ -116,7 +117,7 @@ mismatch is the model's timing physics, not a wrong length guess.
 |---|---|
 | A: 2 GPUs × ~4 h | ~$25 |
 | B: runs ~10.5 h | ~$250 |
-| C: runs ~4 h + ~1.5 h cluster setup | ~$450 |
+| C: runs ~3 h + ~45 min cluster setup | ~$400 |
 | D (optional) | ~$50 |
 | Contingency (setup mistakes, reruns, idle) | ~$400 |
 | **Total** | **~$1.2k** |

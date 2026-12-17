@@ -2,18 +2,26 @@
 
 Every command for the campaign, in order. Blocks marked **laptop (PowerShell)** run in the repo root on your
 laptop; blocks marked **pod** run in the pod's terminal over SSH. Things in `<angle brackets>` you replace.
-The plan and the reasons behind the runs are in `PLAN.md`.
+The original plan is in `PLAN.md`; results and their interpretation are in `RESULTS.md`.
 
 ```
 experiments/runpod/
-  PLAN.md            what and why
+  PLAN.md            the original plan: what and why
   README.md          this runbook
+  RESULTS.md         results, session by session, and what they mean for the model
+  SESSION_C_LOG.md   session C (4-node cluster): failures hit and their fixes
   runs.py            the run registry (edit runs here, nowhere else)
-  analyse.py         laptop: plan / predict / compare / decode / split / summary
-  pod/               copied to the pod: bootstrap, run_rl, queue, decode_sweep, decode_all, progress, pack,
-                     stop_pod, ray_cluster, gpu_log, nemo_cfg, export_tb, extract_lengths
+  analyse.py         laptop: plan / predict / compare / decode / latency / split / stages / moebench /
+                     moewidth / summary / archive
+  pod/               copied to the pod
+    RL runs:         bootstrap, run_rl, nemo_cfg, queue, overnight, night_k, progress, pack, gpu_log,
+                     export_tb, extract_lengths, stop_pod, terminate_self
+    cluster:         ray_cluster, cluster_night, cluster_agent, cluster_progress, nccl_bw
+    decode:          decode_sweep, decode_all, prefill_sweep, latency(.py), latency_sweep, math_prompts.json
+    MoE layer bench: moe_layer_bench.py, moe_bench, moe_width
   predictions/       pre-registered predictions (written by analyse.py predict)
-  runs/              pod results, copied back (one folder per run)
+  data/              tracked compact archive of finished runs (analyse.py archive)
+  runs/              pod results, copied back (local only, one folder per run)
 ```
 
 ---
@@ -231,63 +239,247 @@ Terminate the pod.
 
 ---
 
-## 4. Session C: 4-node cluster (32× H100, ~5.5 h, ~$450)
+## 3b. Session K: second 2-GPU night (2× H100 SXM, ~7-8 h unattended, ~$50)
 
-Clusters are billed for all 32 GPUs from the moment they start: have everything below ready, and get through the
-setup checks fast.
+Four questions (RESULTS.md, options A and C, item 3, plus small-batch decode):
+- **Rollout pipelining** (`ks1/2/4/8`, `kb1/4`): does a deeper off-policy age speed the step when the generator has
+  spare concurrency (8 rollouts/step), and not when it is full (256)? It also tests whether NeMo's age 1 already
+  overlaps two batches.
+- **FP8 rollout in the loop** (`ks1-fp8`, `kb1-fp8`): NeMo-RL's FP8 path in both regimes. The model predicts
+  1.64x with 8 rollouts per step and 1.14x with 256. `ks1-r` repeats `ks1` at the end of the queue to measure
+  run-to-run noise.
+- **Small-batch decode latency** (`latency_sweep.sh`): ms/token at batch 1–8 for 8B/32B, TP1 vs TP2 (TP4 on a
+  4-GPU pod), bf16 vs FP8, and speculative decoding (n-gram, EAGLE-3) on real math prompts at temperature 1.
+- **KV sizing at natural lengths** (also `latency_sweep.sh`): 32 prompts x 8 samples on 4B and 8B at 16k and
+  32k caps, lengths left free (`NAT_GENS`; 32 samples would outrun the 120-min per-config limit). Where paged KV sits between peak and expected sizing when few samples hit the cap.
 
-1. RunPod → Instant Clusters → Create Cluster: H100 SXM, **4 nodes × 8**, template `nemo-rl`, the same
-   datacenter. Attach the `drl` volume if the form offers it.
-2. Each node has its own SSH command (Connect on each). Open 4 PowerShell windows, SSH into each, `tmux new -s main`.
-3. **If the volume is not shared by the nodes**: from the laptop, copy the scripts to every node (repeat the
-   upload line (the `mkdir` + `scp ... pod runs.py` one) for each node's ip/port), and on every node download
-   the two models the cluster needs:
+Predictions are pre-registered (`predictions/k*.json`). The RL runs use session B's trainer path (Megatron, whole
+4B trainer on one GPU with checkpointing, as `s4b-g7`) at a 4k cap. Volume: ≥150 GB (the 32B model is 65 GB).
+A 4-GPU pod also works: `night_k.sh` then runs the TP1/TP2 latency configs alongside the RL runs, and adds TP4.
+
+**Laptop:** upload `pod/` and `runs.py` as in session A (the upload line), then on the **pod** strip line
+endings, bootstrap and download:
+```bash
+sed -i 's/\r$//' /workspace/runpod/*.py /workspace/runpod/pod/*.sh /workspace/runpod/pod/*.py && bash /workspace/runpod/pod/bootstrap.sh && source /workspace/runpod.env
+```
+```bash
+cd $NEMO_DIR && for m in Qwen/Qwen3-4B Qwen/Qwen3-8B Qwen/Qwen3-32B RedHatAI/Qwen3-8B-speculator.eagle3 RedHatAI/Qwen3-32B-speculator.eagle3; do uv run hf download $m > /dev/null && echo "got $m"; done
+```
+**Smoke tests before leaving it (~30 min, watch each).** None of these paths has run before.
+1. Trainer path on 2 GPUs; wait for 3–4 `Step` timing blocks, then let it finish or Ctrl-C. A run stopped
+   early is re-run by the night queue.
    ```bash
-   cd $(dirname $(dirname $(find / -name run_grpo.py -path "*examples*" 2>/dev/null | head -1))) && uv run hf download Qwen/Qwen3-30B-A3B > /dev/null && uv run hf download Qwen/Qwen3-32B > /dev/null && uv run hf download Qwen/Qwen3-8B > /dev/null && echo done
+   RUN_TIMEOUT_MIN=15 bash /workspace/runpod/pod/run_rl.sh ks1
    ```
-4. **Every node:**
+2. FP8 rollout start-up (it failed in session A on a missing cache folder; now created); one step is enough:
    ```bash
-   bash /workspace/runpod/pod/bootstrap.sh && source /workspace/runpod.env
+   RUN_TIMEOUT_MIN=12 bash /workspace/runpod/pod/run_rl.sh ks1-fp8
    ```
-   Check the "Inter-node network" section shows `ens1` with an IP and `NCCL_IB_HCA` set.
-5. **Node 0** (it prints the head IP and the exact command for the others):
+3. Latency script and the EAGLE-3 config on this vLLM version (~5 min):
+   ```bash
+   P=$(dirname $VLLM_BIN)/python; L=/workspace/runpod/pod/latency.py; CUDA_VISIBLE_DEVICES=0 $P $L --model Qwen/Qwen3-8B --batches 1 --iters 1 --out /tmp/l1.json && CUDA_VISIBLE_DEVICES=0 $P $L --model Qwen/Qwen3-8B --mode real --batches 1 --real-prompts 1 --real-max-tokens 256 --spec eagle3:RedHatAI/Qwen3-8B-speculator.eagle3 --out /tmp/l2.json
+   ```
+   If `$P` doesn't exist, use `P=python3`. If only the EAGLE-3 part fails, the night still runs: that config is logged as FAILED and skipped.
+4. Natural-length mode (never run before; ~2 min):
+   ```bash
+   CUDA_VISIBLE_DEVICES=0 $P $L --model Qwen/Qwen3-4B --mode natural --cap 2048 --gens 2 --out /tmp/l3.json
+   ```
+5. For auto-terminate only: `/workspace` must be a network volume, and the pod must be able to remove itself:
+   ```bash
+   findmnt /workspace; bash /workspace/runpod/pod/terminate_self.sh check
+   ```
+
+**Pod:** start the queue in tmux, check the first line of its log, detach (`Ctrl-b d`).
+```bash
+END=terminate NETWORK_VOLUME=1 bash /workspace/runpod/pod/night_k.sh
+```
+When the queue ends it packs `/workspace/results.tgz` and terminates the pod; the network volume keeps the
+results. Without `END=terminate NETWORK_VOLUME=1` (or if termination fails) it stops the pod instead.
+Progress: `tail -f /workspace/runs/night_k.log` (per-run logs `night_k.log.<id>`, latency `night_k.log.latency`).
+
+**Laptop, next morning:** deploy any cheap pod on the same network volume (or restart the pod if it was only
+stopped), download `/workspace/results.tgz` as in session B, terminate that pod, then:
+```powershell
+foreach ($r in "ks1","ks2","ks4","ks8","ks1-fp8","kb1","kb4","kb1-fp8","ks1-r") { python experiments/runpod/analyse.py compare $r }
+```
+```powershell
+python experiments/runpod/analyse.py latency
+```
+
+---
+
+## 3c. MoE layer benchmark (1× H100 SXM, ~20 min, ~$1-2)
+
+Why NeMo's Qwen3-30B-A3B trainer ran at ~0.13 of peak (RESULTS.md §C1, §C3). Four of the model's 48 layers at full
+width, built with NeMo-RL's own Megatron-Core and Transformer Engine, random weights (no download), against a dense
+stack with the same active FLOPs. Splits the time into attention, router, expert GEMMs and the rest of the MoE
+layer, and the step into kernel classes plus GPU idle time. Grid: MoE vs dense at 1, 4 and 8 sequences of 4k per
+micro-batch. Batch 8 gives the expert GEMMs the token counts of the real EP8 trainer.
+
+1. Deploy 1× H100 **SXM** with the `nemo-rl` template (same image as before). Any volume ≥10 GB.
+2. **Laptop:** upload the scripts (the session A upload line: `pod/` and `runs.py`).
+3. **Pod:** strip line endings, then a 2-minute smoke test of one config:
+   ```bash
+   sed -i 's/\r$//' /workspace/runpod/*.py /workspace/runpod/pod/*.sh /workspace/runpod/pod/*.py && GRID="moe:1" bash /workspace/runpod/pod/moe_bench.sh
+   ```
+   It prints the python it found, versions, then forward / fwd+bwd times, MFU, a per-module split and kernel
+   classes. If it fails, send the tail of `/workspace/runs/moe_bench/moe_b1.log`.
+4. **Pod:** the rest of the grid (~35 min, 17 configs; finished configs are skipped, `FORCE=1` reruns them). Besides
+   MoE vs dense at 1-8 sequences, it runs the token-count floor (`moe16`/`dense` at 512-2,048 tokens: the fixed
+   cost per micro-batch) and the sync-free variant (`_cap1.0`: expert capacity factor 1.0 with padding, so no
+   device-to-host sync). Every config also records a CPU-side profile (time blocked on the GPU, syncs and launches
+   per layer) and activation memory per token per layer.
+   ```bash
+   bash /workspace/runpod/pod/moe_bench.sh
+   ```
+   The grid ends with six CUDA-graph configs (`_gfwd`, `_gtrain`: the same block replayed as a CUDA graph, which
+   removes the host-side Python and launches; MoE uses capacity-padded routing for static shapes). Each records the
+   eager time first, so a failed capture still leaves a result; the error is in the JSON and the log.
+5. **Laptop:** copy the results back, then terminate the pod:
+   ```powershell
+   scp -P <port> -i $HOME\.ssh\id_ed25519 -r root@<ip>:/workspace/runs/moe_bench experiments\runpod\runs\
+   ```
+   ```powershell
+   python experiments/runpod/analyse.py moebench
+   ```
+
+---
+
+## 3d. MoE efficiency vs model width (1× H100 SXM, ~60 min, ~$3)
+
+Does the host-bound MoE loss (§C4: ~4 ms of CPU per layer, fixed) shrink for the paper's large MoE models, whose
+layers carry 4-9x more GPU work per token? The same benchmark on one expert-parallel rank's layer slice (16 local
+experts, ~T/2 tokens each) of Qwen3-30B-A3B, Qwen3-235B-A22B and DeepSeek-V3 (its MLA approximated by GQA), all
+three on the same pod. Per model: dropless eager at NeMo's 4k-token micro-batch, sync-free + CUDA graphs (forward
+and training, each checked numerically against eager), the 16k GPU-bound reference, dense control at 4k and 16k.
+Random weights, no download.
+
+1. Deploy 1× H100 **SXM** with the `nemo-rl` template; any volume ≥10 GB.
+2. **Laptop:** upload the scripts (`pod/` and `runs.py`, the session A upload line).
+3. **Pod:** strip line endings, then smoke-test the largest config (DeepSeek-V3 slice, training graph, ~3 min). It
+   prints eager and graph times, MFU, and `graph vs eager` relative errors, which should be ~1e-3 or less:
+   ```bash
+   sed -i 's/\r$//' /workspace/runpod/*.py /workspace/runpod/pod/*.sh /workspace/runpod/pod/*.py && OUT=/workspace/runs/moe_width GRID="dsv3/moe16:1:4096:1.0:train" bash /workspace/runpod/pod/moe_bench.sh
+   ```
+   Out of memory: rerun with `EXTRA="--layers 2"` (results are per layer). Other failures: send the tail of
+   `/workspace/runs/moe_width/dsv3_moe16_b1_cap1.0_gtrain.log`.
+4. **Pod:** the full run in tmux (18 configs, ~60 min; the smoke-tested config is skipped):
+   ```bash
+   bash /workspace/runpod/pod/moe_width.sh
+   ```
+5. **Laptop:** copy the results back, terminate the pod, then:
+   ```powershell
+   scp -P <port> -i $HOME\.ssh\id_ed25519 -r root@<ip>:/workspace/runs/moe_width experiments\runpod\runs\
+   ```
+   ```powershell
+   python experiments/runpod/analyse.py moewidth
+   ```
+
+---
+
+## 4. Session C: 4-node cluster (32× H100, unattended, ~4 h, ~$400)
+
+Runs unattended and terminates itself. Instant Clusters can't be stopped, only terminated, and termination deletes
+each node's own disk, so **everything lives on one network volume shared by all four nodes** (mounted at
+`/workspace` on each). The scripts check this before starting and refuse to terminate otherwise.
+
+**Storage: one 400 GB network volume.** Models: Qwen3-30B-A3B 61 GB, Qwen3-32B 66 GB, Qwen3-8B 16 GB (RL runs),
+Qwen2.5-72B-Instruct 145 GB and the Qwen3-32B EAGLE-3 draft (latency runs). Run outputs are a few GB.
+
+**Run plan** (`pod/cluster_night.sh`; 8 steps per run, 6 steady, matching the window NeMo averages for its published
+table; each run has a time limit, the night a hard 8 h deadline):
+
+| phase | nodes | run | question | est. (limit) |
+|---|---|---|---|---|
+| 1 | 0–3, 32 GPUs | `m30-4n`: NeMo's Qwen3-30B-A3B recipe as published (16 gen : 16 train) | measured vs published 111 s/step vs model: the MoE validation gap | ~25 min (75) |
+| 1 | 0–3 | `d32b-4n`: Qwen3-32B dense, recipe at half size (16 : 16) | dense multi-node check | ~55 min (150) |
+| 1 | 0–3 | `m30-4n-tcp`: `m30-4n` with InfiniBand off, 6 steps (`SKIP_TCP=1` drops it) | cost of a slower network (refit, all-reduce) | ~25 min (60) |
+| 2 | 0–2, 24 GPUs | `m30-3n`: same MoE recipe, half the generation GPUs (8 : 16) | the gen/train trade-off across nodes | ~35 min (90) |
+| 2 | 0–2 | `d8b-2n`: session B's `d8b` on 2 nodes | 1 -> 2 node scaling | ~35 min (90) |
+| 2 | 3, 8 GPUs, out of Ray | batch-1 decode latency: Qwen3-32B and Qwen2.5-72B at TP4/TP8, bf16/FP8; then TP1/TP2 and speculative decoding until phase 2 ends | per-token latency at the largest one-node TP (the term the paper's ceiling scales with) | free (overlaps phase 2) |
+
+Then it packs `/workspace/results.tgz` and every node terminates itself. The nodes coordinate through files in
+`/workspace/runpod/cluster/` (no SSH between nodes). Progress from any node: `pod/cluster_progress.sh`.
+
+**Optional, saves ~15 min of cluster time:** download the models from a cheap pod on the same volume beforehand.
+
+### Setup (once the cluster is up and you have SSH on all 4 nodes, each in `tmux new -s main`)
+
+1. **Laptop, repo root:** upload the scripts once, to node 0 (the volume is shared):
+   ```powershell
+   ssh -p <port> -i $HOME\.ssh\id_ed25519 root@<node0 ip> "mkdir -p /workspace/runpod"; scp -P <port> -i $HOME\.ssh\id_ed25519 -r experiments\runpod\pod experiments\runpod\runs.py root@<node0 ip>:/workspace/runpod/
+   ```
+2. **Node 0:** strip Windows line endings:
+   ```bash
+   sed -i 's/\r$//' /workspace/runpod/*.py /workspace/runpod/pod/*.sh /workspace/runpod/pod/*.py && ls /workspace/runpod/pod | wc -l
+   ```
+   Expect `25`. **Node 1:** `ls /workspace/runpod/pod/cluster_night.sh` must list the file (shared volume).
+3. **Every node, one after another, node 0 first:** bootstrap, install `runpodctl`, check this node can terminate
+   itself:
+   ```bash
+   bash /workspace/runpod/pod/bootstrap.sh && source /workspace/runpod.env && (command -v runpodctl || wget -qO- cli.runpod.net | bash) && bash /workspace/runpod/pod/terminate_self.sh check
+   ```
+   Check: 8× H100 SXM; `/workspace is a mounted volume`; `NEMO_DIR=` found; `ens1` has an IP and `NCCL_IB_HCA`
+   is set; last line `[terminate] check ok`. Bootstrap rewrites `/workspace/runpod.env`, so finish this step on
+   every node **before** step 6.
+4. **Node 0, second tmux window (`Ctrl-b c`):** download the models once (~290 GB, 10–25 min; carry on with
+   step 3 on the other nodes meanwhile):
+   ```bash
+   source /workspace/runpod.env && cd $NEMO_DIR && for m in Qwen/Qwen3-30B-A3B Qwen/Qwen3-32B Qwen/Qwen3-8B Qwen/Qwen2.5-72B-Instruct RedHatAI/Qwen3-32B-speculator.eagle3; do uv run hf download $m > /dev/null && echo "got $m" || echo "FAILED $m"; done; echo "HF_HOME=$HF_HOME"; du -sh $HF_HOME
+   ```
+   Expect five `got` lines and `HF_HOME=/workspace/hf`.
+5. **Node 0:** pre-launch checks (seconds):
+   ```bash
+   source /workspace/runpod.env && cd $NEMO_DIR && grep -rn "env_vars" nemo_rl/distributed/virtual_cluster.py | head -5; grep -rnE "Step \{" nemo_rl/algorithms/grpo.py | head -3; $(dirname $VLLM_BIN)/python -c "import vllm; print('vllm', vllm.__version__)"; for r in m30-4n m30-3n d32b-4n d8b-2n m30-4n-tcp; do uv run python /workspace/runpod/pod/nemo_cfg.py emit --run $r --log-dir /tmp/x > /dev/null && echo "ok $r"; done
+   ```
+   - `env_vars`: whether NeMo passes the head's environment to workers on other nodes. If not, launch with
+     `SKIP_TCP=1` (`m30-4n-tcp` would disable InfiniBand on node 0 only).
+   - `Step {`: the per-step line the progress bar counts.
+   - `vllm <version>`: node 3's latency sweep can run. If the python isn't there, `latency_sweep.sh` falls back to `python3`.
+   - five `ok` lines: every run's overrides resolve against this NeMo-RL.
+6. **Node 0:** start the Ray head (prints the head IP and the command for the others):
    ```bash
    bash /workspace/runpod/pod/ray_cluster.sh head
    ```
    **Nodes 1–3:**
    ```bash
-   bash /workspace/runpod/pod/ray_cluster.sh worker <head ip>
+   source /workspace/runpod.env && bash /workspace/runpod/pod/ray_cluster.sh worker <head ip>
    ```
-   **Node 0:** must list 32 GPUs:
+7. **Nodes 1 and 2:**
    ```bash
-   source /workspace/runpod.env && bash /workspace/runpod/pod/ray_cluster.sh status
+   bash /workspace/runpod/pod/cluster_agent.sh
    ```
-6. **Nodes 1–3:** GPU logs for the runs (node 0's is started by run_rl.sh):
+   **Node 3:**
    ```bash
-   for i in m30-4n m30-3n d32b-4n d8b-2n m30-4n-tcp; do bash /workspace/runpod/pod/gpu_log.sh start $i; done
+   bash /workspace/runpod/pod/cluster_agent.sh latency
    ```
-   (These log to the same file names per host. Leave them running until the queue ends, then
-   `for i in m30-4n m30-3n d32b-4n d8b-2n m30-4n-tcp; do bash /workspace/runpod/pod/gpu_log.sh stop $i; done`.)
-7. **Node 0:** the anchor first, with network debug on the first collective:
+8. **Node 0:** launch (it checks RAY_ADDRESS, 32 GPUs, three agents and termination first; add `SKIP_TCP=1 ` in
+   front if step 5 said so):
    ```bash
-   NCCL_DEBUG=INFO bash /workspace/runpod/pod/run_rl.sh m30-4n
+   source /workspace/runpod.env && bash /workspace/runpod/pod/cluster_night.sh
    ```
-   Check the inter-node transport: it must say `NET/IB`, not `NET/Socket`:
+9. **Watch the first ~20 min** (the first multi-node run). Node 1, second tmux window:
+   ```bash
+   watch -n 30 bash /workspace/runpod/pod/cluster_progress.sh
+   ```
+   Wait for `m30-4n` to pass step 2, then on node 0 (second window):
    ```bash
    grep -m3 "NET/" /workspace/runs/m30-4n/stdout.log
    ```
-   Then the rest:
-   ```bash
-   bash /workspace/runpod/pod/queue.sh m30-3n d32b-4n d8b-2n m30-4n-tcp
-   ```
-8. Copy results home (node 0; if the volume isn't shared, also grab `gpu_*.csv` from each other node's
-   `/workspace/runs/<id>/`), then **terminate the cluster**.
-   ```powershell
-   ssh -p <port> -i $HOME\.ssh\id_ed25519 root@<node0 ip> "bash /workspace/runpod/pod/pack.sh"; scp -P <port> -i $HOME\.ssh\id_ed25519 root@<node0 ip>:/workspace/results.tgz experiments\runpod\; tar -xzf experiments\runpod\results.tgz -C experiments\runpod
-   ```
-   ```powershell
-   foreach ($i in "m30-4n","m30-3n","d32b-4n","d8b-2n","m30-4n-tcp") { python experiments/runpod/analyse.py compare $i }
-   ```
+   Must say `NET/IB`, not `NET/Socket`. Then detach (`Ctrl-b d`) everywhere and leave. If anything is wrong,
+   Ctrl-C the queue on node 0: nothing terminates. Logs: `/workspace/runpod/cluster/night.log`, per run
+   `night.log.<id>`, agents `agent_<host>.log`, latency `latency_<host>.log`.
+10. **Next morning:** check the RunPod console that the cluster is gone (if not, terminate it by hand). Start any
+    cheap pod on the volume, then download and analyse:
+    ```powershell
+    ssh -p <port> -i $HOME\.ssh\id_ed25519 root@<ip> "bash /workspace/runpod/pod/pack.sh"; scp -P <port> -i $HOME\.ssh\id_ed25519 root@<ip>:/workspace/results.tgz experiments\runpod\; tar -xzf experiments\runpod\results.tgz -C experiments\runpod
+    ```
+    ```powershell
+    foreach ($i in "m30-4n","m30-3n","d32b-4n","d8b-2n","m30-4n-tcp") { python experiments/runpod/analyse.py compare $i }
+    ```
+    ```powershell
+    python experiments/runpod/analyse.py latency
+    ```
 
 ---
 

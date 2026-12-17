@@ -1,0 +1,145 @@
+{
+ "args": {
+  "mode": "moe16",
+  "layers": 4,
+  "seq": 4096,
+  "batch": 4,
+  "dispatcher": "alltoall",
+  "lb": "aux_loss",
+  "permute_fusion": 1,
+  "capacity": 1.0,
+  "graph": "fwd",
+  "iters": 10,
+  "warmup": 3,
+  "out": "/workspace/runs/moe_bench/moe16_b4_cap1.0_gfwd.json"
+ },
+ "tokens": 16384,
+ "tokens_per_expert": 8192,
+ "flops_per_token_layer": {
+  "attn_lin": 37748736,
+  "attn_core": 33554432.0,
+  "mlp": 75497472,
+  "router": 65536,
+  "total": 146866176.0
+ },
+ "fwd_ms": 21.426129573956132,
+ "train_ms": 66.63597300648689,
+ "mfu_fwd": 0.45403160476076176,
+ "mfu_train": 0.4379679423302621,
+ "fwd_modules_ms": {
+  "attention": 11.401632022857665,
+  "router": 1.1857023894786836,
+  "experts": 9.049452781677246,
+  "mlp": 12.187840032577515,
+  "mlp: dispatch/combine/other": 1.9526848614215857
+ },
+ "mlp_eff_fwd": 0.5526092064790141,
+ "attn_eff_fwd": 0.4142378987808758,
+ "kernels_fwd": {
+  "wall_ms": 21.846515778452158,
+  "gpu_busy_ms": 22.80111599999993,
+  "gpu_busy_frac": 1.0436957650926342,
+  "classes": {
+   "gemm": 12.38918919999996,
+   "attention core": 4.005343599999989,
+   "permute / sort / index": 2.245117199999991,
+   "elementwise / activation": 1.3166821999999954,
+   "copy / memset": 1.1760596000000012,
+   "norm": 0.863558199999996,
+   "other": 0.7976654000000005,
+   "router (topk / softmax)": 0.00750059999999794
+  },
+  "top_kernels": {
+   "nvjet_sm90_tst_256x128_64x4_1x2_h_bz_coopA_TNT": 10.448278399999968,
+   "cudnn_generated_fort_native_sdpa_sm90_flash_fprop_wgmma_f16_knob_7_64x128x128_4x1x1_cga1x1": 4.001349799999991,
+   "nvjet_sm90_tst_320x128_64x3_1x2_h_bz_coopB_TNT": 1.8287123999999975,
+   "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native:": 0.8774093999999979,
+   "_permute_kernel": 0.8556625999999957,
+   "_unpermute_kernel": 0.8230731999999987,
+   "triton_poi_fused_mul_silu_split_0": 0.7810955999999993,
+   "void transformer_engine::fused_rope_forward_kernel<__nv_bfloat16>(__nv_bfloat16 const*, in": 0.6619855999999981,
+   "void at::native::sbtopk::gatherTopK<c10::BFloat16, unsigned int, 2, false>(at::cuda::detai": 0.5088963999999949,
+   "void at::native::vectorized_elementwise_kernel<8, at::native::CUDAFunctor_add<c10::BFloat1": 0.4986964000000067,
+   "void transformer_engine::normalization::rmsnorm_fwd_general_kernel<transformer_engine::nor": 0.47487979999999963,
+   "void transformer_engine::normalization::rmsnorm_fwd_tuned_kernel<transformer_engine::norma": 0.3886783999999963,
+   "Memset (Device)": 0.22316199999998204,
+   "nvjet_sm90_tst_16x128_64x11_1x2_h_bz_TNN": 0.1121983999999953,
+   "_row_id_map_pass_3_kernel": 0.07937880000000441
+  }
+ },
+ "kernels_train": {
+  "wall_ms": 66.99554864317179,
+  "gpu_busy_ms": 76.9357961999999,
+  "gpu_busy_frac": 1.148371761380317,
+  "classes": {
+   "gemm": 43.75802839999995,
+   "attention core": 17.44611059999999,
+   "permute / sort / index": 4.292897799999995,
+   "copy / memset": 3.9154680000000424,
+   "elementwise / activation": 3.1347925999999897,
+   "norm": 2.847696599999943,
+   "other": 1.508149399999997,
+   "router (topk / softmax)": 0.032652799999991114
+  },
+  "top_kernels": {
+   "cudnn_generated_fort_native_sdpa_sm90_flash_bprop_wgmma_f16_knob_26_64x64x128_1x4x1_cga1x1": 11.44156819999998,
+   "nvjet_sm90_tst_256x128_64x4_1x2_h_bz_coopA_TNT": 10.817315399999858,
+   "nvjet_sm90_tst_128x192_64x5_2x1_v_bz_coopB_NTN": 9.023796599999955,
+   "nvjet_sm90_tst_256x128_64x4_1x2_h_bz_coopA_NNT": 7.705421200000147,
+   "nvjet_sm90_tst_96x128_64x6_2x1_v_bz_NTN": 5.550293799999955,
+   "cudnn_generated_fort_native_sdpa_sm90_flash_fprop_wgmma_f16_knob_7_64x128x128_4x1x1_cga1x1": 4.2463048000000025,
+   "nvjet_sm90_tst_192x128_64x5_1x2_h_bz_coopB_NNT": 3.7921349999999863,
+   "triton_poi_fused_add_cat_mul_rsub_sigmoid_silu_split_0": 2.0334306000000186,
+   "nvjet_sm90_tst_320x128_64x3_1x2_h_bz_coopB_TNT": 1.8954533999999899,
+   "nvjet_sm90_tst_128x160_64x5_2x1_v_bz_NTT": 1.786261400000003,
+   "_permute_kernel": 1.7268633999999925,
+   "_unpermute_kernel": 1.6324440000000144,
+   "nvjet_sm90_tst_320x128_64x3_1x2_h_bz_coopB_NNT": 1.5339286000000023,
+   "nvjet_sm90_tst_256x128_64x4_1x2_h_bz_coopA_NTT": 1.3954776000000093,
+   "void at::native::vectorized_elementwise_kernel<8, at::native::CUDAFunctor_add<c10::BFloat1": 1.2792844000000037
+  }
+ },
+ "host_fwd": {
+  "wall_ms_profiled": 21.3098275475204,
+  "host_blocked_ms": 3.7347671999999905,
+  "host_blocked_frac": 0.17526032022884983,
+  "launch_api_ms": 1.454610800000004,
+  "n_sync_calls": 76.4,
+  "n_launches": 280.0,
+  "n_host_sync_ops": 0,
+  "syncs_per_layer": 19.1,
+  "launches_per_layer": 70.0
+ },
+ "host_train": {
+  "wall_ms_profiled": 67.23387902602553,
+  "host_blocked_ms": 19.070438999999883,
+  "host_blocked_frac": 0.2836432952591939,
+  "launch_api_ms": 4.691029799999964,
+  "n_sync_calls": 208.4,
+  "n_launches": 796.0,
+  "n_host_sync_ops": 0,
+  "syncs_per_layer": 52.1,
+  "launches_per_layer": 199.0
+ },
+ "memory": {
+  "weights_gb": 1.138277376,
+  "peak_gb": 9.405780992,
+  "grad_gb": 0.75527168,
+  "act_bytes_per_token_layer": 114627.5625
+ },
+ "versions": {
+  "torch": "2.13.0+cu130",
+  "cuda": "13.0",
+  "gpu": "NVIDIA H100 80GB HBM3",
+  "mcore": "0.20.0+a69434877",
+  "te": "2.18.0"
+ },
+ "graph": {
+  "pass_": "fwd",
+  "eager_ms": 21.426129573956132,
+  "graph_ms": 21.129265008494258,
+  "speedup": 1.0140499239014007,
+  "mfu_eager": 0.45403160476076176,
+  "mfu_graph": 0.4604107142564813
+ }
+}

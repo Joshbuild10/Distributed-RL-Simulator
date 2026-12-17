@@ -1,0 +1,80 @@
+{
+ "id": "m30-3n",
+ "er": 3202.4508463541665,
+ "cv": 0.3629595754268618,
+ "prompt": 104.938720703125,
+ "lengths": {
+  "n": 12288,
+  "steps": 6,
+  "er": 3202.4508463541665,
+  "cv": 0.3629595754268618,
+  "p50": 3967.0,
+  "p95": 4030.0,
+  "max": 4044.0,
+  "prompt": 104.938720703125,
+  "censored": 0.609375,
+  "tail_max_over_mean": 1.2651080172437037
+ },
+ "measured": {
+  "t_step": 212.1726531982422,
+  "rollout": 212.1726531982422,
+  "update": 108.64563941955566,
+  "broadcast": 0.4618220925331116
+ },
+ "predicted": {
+  "now": {
+   "t_step": 191.50787888795415,
+   "rollout": 191.50787888795415,
+   "update": 34.50683669594273,
+   "broadcast": 0.1625,
+   "bottleneck": "rollout+verify",
+   "train_fits": true,
+   "train_mem_gb": 35.88042592,
+   "inf_fits": true,
+   "seq_par": 170,
+   "n_waves": 4,
+   "decode_bound": "memory",
+   "vol_bc": 61000000000.0,
+   "tok_s_gpu": 1473.7555822477868
+  },
+  "now nofix": {
+   "t_step": 76.7030316342802,
+   "rollout": 76.7030316342802,
+   "update": 34.50683669594273,
+   "broadcast": 0.1625,
+   "bottleneck": "rollout+verify",
+   "train_fits": true,
+   "train_mem_gb": 35.88042592,
+   "inf_fits": true,
+   "seq_par": 170,
+   "n_waves": 4,
+   "decode_bound": "compute",
+   "vol_bc": 61000000000.0,
+   "tok_s_gpu": 3679.591269628754
+  },
+  "pre-reg": {
+   "t_step": 157.742876319309,
+   "rollout": 157.742876319309,
+   "update": 34.68950333590853,
+   "broadcast": 0.1625
+  }
+ },
+ "gpu": {
+  "power_w_mean": 397.60134441903216,
+  "power_w_p95": 694.52,
+  "util_mean": 59.038492571449375,
+  "mem_gb_max": 79.1767578125
+ },
+ "tags": {
+  "step": "timing/train/total_step_time",
+  "generation": "train/trajectory_duration_s/max",
+  "gen_exposed": "timing/train/exposed_generation",
+  "logprob": "timing/train/policy_and_reference_logprobs",
+  "train": "timing/train/policy_training",
+  "refit": "timing/train/weight_sync",
+  "er": "train/mean_gen_tokens_per_sample",
+  "tok_s_gpu": "performance/tokens_per_sec_per_gpu"
+ },
+ "published": null,
+ "code_hash": "83327c816a94483a"
+}

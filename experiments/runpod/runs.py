@@ -89,17 +89,19 @@ R = [
 
     # --- E2: multi-node (RunPod Instant Cluster) ------------------------------------------------------------
     # One 4-node cluster session. Runs with nodes < 4 use a subset of the Ray cluster (cluster.num_nodes).
+    # 8 steps (6 steady): on session B's 4k runs the median of 5 steady steps was within 1.2% of 10; NeMo's
+    # published table averages steps 3-8, so m30-4n matches its window exactly.
     Run("d8b-2n", "E2", "Qwen/Qwen3-8B", DENSE_ASYNC, nodes=2, gen_gpus=8, gen_tp=1, train_tp=2, train_pp=1,
-        note="d8b doubled: 1->2 node scaling, dense"),
+        steps=8, max_min=90, note="d8b doubled: 1->2 node scaling, dense"),
     Run("m30-3n", "E2", "Qwen/Qwen3-30B-A3B", MOE_ASYNC, nodes=3, gen_gpus=8,
-        note="target recipe with HALF the generation pool (8 gen : the recipe's own 16-GPU EP8xPP2 trainer)"),
+        steps=8, max_min=90, note="target recipe with HALF the generation pool (8 gen : the recipe's own 16-GPU EP8xPP2 trainer)"),
     Run("m30-4n", "E2", "Qwen/Qwen3-30B-A3B", MOE_ASYNC, nodes=4, gen_gpus=16,
         published=dict(t_step=111.0, tok_s_gpu=1917.0, g_avg=3199.0),
-        note="EXACT NeMo recipe: reproduce 111 s / 1917 tok/s/GPU"),
+        steps=8, max_min=75, note="EXACT NeMo recipe: reproduce 111 s / 1917 tok/s/GPU"),
     Run("m30-4n-tcp", "E2", "Qwen/Qwen3-30B-A3B", MOE_ASYNC, nodes=4, gen_gpus=16, steps=6,
-        env={"NCCL_IB_DISABLE": "1"}, note="m30-4n over TCP/ethernet: refit + all-reduce on a worse network"),
+        env={"NCCL_IB_DISABLE": "1"}, max_min=60, note="m30-4n over TCP/ethernet: refit + all-reduce on a worse network"),
     Run("d32b-4n", "E2", "Qwen/Qwen3-32B", DENSE_ASYNC, nodes=4, gen_gpus=16,
-        note="dense sweep top point; NeMo recipe at half size (16 gen : 16 train)"),
+        steps=8, max_min=150, note="dense sweep top point; NeMo recipe at half size (16 gen : 16 train)"),
 
     # --- O: overnight on the 2-GPU pod (1 generation GPU : 1 training GPU, async, quickstart recipe = DTensor
     # trainer). Small Qwen3 (thinking on by default in its chat template), so every step is cheap. --------------
@@ -121,6 +123,34 @@ R = [
     # Long context: thinking at a 16k cap, the regime feasibility runs in
     Run("o-long", "O", "Qwen/Qwen3-1.7B", QUICK, gpn=2, gen_gpus=1, gen_tp=1, act_ckpt=True, train_mb=1, prompts=32, gens=16, train_gbs=512,
         max_seq=16384, er_guess=8000, steps=8, max_min=240, note="16k cap, thinking: long-context step + real E[R] distribution"),
+
+    # --- K: second 2-GPU night. Rollout pipelining (k_rollout = max_age) and in-loop FP8 rollout. ------------
+    # Session B's proven trainer path (Megatron perf recipe; whole 4B trainer on one GPU with checkpointing, as
+    # s4b-g7), scaled to 1 generation GPU : 1 training GPU, 4k cap. Two regimes the model separates:
+    #   ks*: 8 rollouts per step. Decode reads mostly weights and the generator has spare concurrency, as at the
+    #        paper's headline (one sequence per engine), so the model predicts step ~ 1/k down to the trainer floor
+    #        (11.5 -> 7.0 -> 4.8 -> 3.7 s at age 1/2/4/8).
+    #   kb*: 256 rollouts per step. The generator is full (3+ waves), so the model predicts no gain (108 -> 106 s).
+    # The FP8 pair repeats each regime with NeMo-RL's FP8 rollout: model 1.64x small batch, 1.14x large batch.
+    # Also tests the age -> k mapping: NeMo starts batch w+1 as soon as weights w land, so age 1 may already
+    # overlap two batches (k = age + 1 rather than age).
+    *[Run(f"ks{k}", "K", "Qwen/Qwen3-4B", DENSE_ASYNC, gpn=2, gen_gpus=1, gen_tp=1, train_tp=1, train_pp=1,
+          act_ckpt=True, logprob_mb=1, env=LOWMEM, prompts=1, gens=8, train_gbs=8, max_age=k,
+          steps=40 if k == 8 else 30, max_min=45, note=f"small batch (8 rollouts), max age {k}")
+      for k in (1, 2, 4, 8)],
+    Run("ks1-fp8", "K", "Qwen/Qwen3-4B", DENSE_ASYNC, gpn=2, gen_gpus=1, gen_tp=1, train_tp=1, train_pp=1,
+        act_ckpt=True, logprob_mb=1, env=LOWMEM, prompts=1, gens=8, train_gbs=8, max_age=1, steps=30, max_min=45,
+        gen_precision="fp8", note="ks1 with FP8 rollout (weight-read-bound regime, as the paper's headline)"),
+    *[Run(f"kb{k}", "K", "Qwen/Qwen3-4B", DENSE_ASYNC, gpn=2, gen_gpus=1, gen_tp=1, train_tp=1, train_pp=1,
+          act_ckpt=True, logprob_mb=1, env=LOWMEM, prompts=16, gens=16, train_gbs=256, max_age=k, max_min=60,
+          note=f"large batch (256 rollouts, generator full), max age {k}")
+      for k in (1, 4)],
+    Run("kb1-fp8", "K", "Qwen/Qwen3-4B", DENSE_ASYNC, gpn=2, gen_gpus=1, gen_tp=1, train_tp=1, train_pp=1,
+        act_ckpt=True, logprob_mb=1, env=LOWMEM, prompts=16, gens=16, train_gbs=256, max_age=1, max_min=60,
+        gen_precision="fp8", note="kb1 with FP8 rollout (KV-read-bound regime)"),
+    Run("ks1-r", "K", "Qwen/Qwen3-4B", DENSE_ASYNC, gpn=2, gen_gpus=1, gen_tp=1, train_tp=1, train_pp=1,
+        act_ckpt=True, logprob_mb=1, env=LOWMEM, prompts=1, gens=8, train_gbs=8, max_age=1, steps=30, max_min=45,
+        note="ks1 repeated last in the queue: run-to-run noise for the K comparisons"),
 
     # --- E3 (optional): GPU family ---------------------------------------------------------------------------
     Run("d8b-h200", "E3", "Qwen/Qwen3-8B", DENSE_ASYNC, gen_tp=1, train_tp=2, train_pp=1, gpu="H200",

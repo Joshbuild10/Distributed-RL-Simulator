@@ -19,6 +19,10 @@ case ${1:-} in
 export RAY_ADDRESS=$HEAD:6379
 export NCCL_SOCKET_IFNAME=$IFACE
 export GLOO_SOCKET_IFNAME=$IFACE
+# NCCL 2.30 aborts the trainer's init on RunPod clusters ("mixed local CollNet device counts across ranks
+# (min 7, max 8)"); CollNet (in-switch reduction) isn't used, so turn it and the check off
+export NCCL_COLLNET_ENABLE=0
+export NCCL_IGNORE_COLLNET_MISMATCH=1
 EOF
     echo; echo "HEAD IP: $HEAD   -> on every other node:  bash $RUNPOD_DIR/pod/ray_cluster.sh worker $HEAD" ;;
   worker)

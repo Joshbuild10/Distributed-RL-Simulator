@@ -3,8 +3,9 @@
 # Checks the GPUs and volume, finds NeMo-RL and vLLM, and writes /workspace/runpod.env (sourced by the other scripts).
 set -uo pipefail
 ENVF=/workspace/runpod.env
-# SSH sessions don't inherit the container's env (template vars + RunPod secrets live on PID 1): import them
-IMPORT_ENV='eval "$(tr "\0" "\n" < /proc/1/environ 2>/dev/null | grep -E "^(HF_TOKEN|WANDB_API_KEY|HF_HOME|RUNPOD_POD_ID|RUNPOD_API_KEY)=" | sed "s/^/export /")"'
+# SSH sessions don't inherit the container's env (template vars + RunPod secrets live on PID 1): import them.
+# CUDA_HOME: DeepEP (MoE expert-parallel kernels) JIT-compiles with $CUDA_HOME/bin/nvcc and fails without it
+IMPORT_ENV='eval "$(tr "\0" "\n" < /proc/1/environ 2>/dev/null | grep -E "^(HF_TOKEN|WANDB_API_KEY|HF_HOME|RUNPOD_POD_ID|RUNPOD_API_KEY|CUDA_HOME|CUDA_PATH)=" | sed "s/^/export /")"'
 eval "$IMPORT_ENV"
 ok()   { echo "  [ok]   $*"; }
 warn() { echo "  [WARN] $*"; }

@@ -7,8 +7,12 @@ command reads when runs/ is absent (e.g. a fresh clone).
     python experiments/runpod/analyse.py predict [ids] [--force]  # pre-register (writes predictions/<id>.json)
     python experiments/runpod/analyse.py compare <id>             # measured vs predicted, per stage
     python experiments/runpod/analyse.py decode                   # E1a vLLM sweep vs the decode roofline
+    python experiments/runpod/analyse.py latency                  # small-batch ms/token + speculative decoding
     python experiments/runpod/analyse.py split                    # measured step vs gen:train split, vs the solver
     python experiments/runpod/analyse.py summary                  # every compared run in one table
+    python experiments/runpod/analyse.py stages                   # every stage of every run, measured vs model
+    python experiments/runpod/analyse.py moebench                 # MoE vs dense layer benchmark (one GPU)
+    python experiments/runpod/analyse.py moewidth                 # MoE efficiency vs model width (one GPU)
     python experiments/runpod/analyse.py archive                  # runs/ -> data/ (compact copy for git)
 
 Scenario mapping follows validation/extended/nemo_rl.scenario (same MFU 0.40 train / 0.30 inference,
@@ -90,6 +94,10 @@ SPECS = {
     "Qwen/Qwen3-14B": ModelSpec(name="Qwen3-14B", is_moe=False, p_total=14.8e9, p_active=13.2e9, d_model=5120,
                                 n_layers=40, n_q_heads=40, n_kv_heads=8, head_dim=128, vocab=151936),
     "Qwen/Qwen3-32B": QWEN3_32B,
+    # largest ungated dense model for the TP4/TP8 latency runs (untied embeddings: 2 x 152064 x 8192 = 2.5B)
+    "Qwen/Qwen2.5-72B-Instruct": ModelSpec(name="Qwen2.5-72B", is_moe=False, p_total=72.7e9, p_active=70.2e9,
+                                           d_model=8192, n_layers=80, n_q_heads=64, n_kv_heads=8, head_dim=128,
+                                           vocab=152064),
     "Qwen/Qwen3-30B-A3B": MODELS["Qwen3-30B-A3B"],
 }
 PRICE = {"H100": 3.0, "H200": 4.0, "B200": 6.0}   # $/GPU-hour, rough RunPod on-demand; override with --price
@@ -484,6 +492,91 @@ def cmd_decode(a):
           "for the mean in-flight footprint; vLLM's paged KV sits between.")
 
 
+def model_tpot(hf, tp, b, input_len, L1, L2, quant=None):
+    """Model's time per output token at b sequences: the rollout-time difference between two forced lengths,
+    as latency.py measures it (prefill cancels)."""
+    prec = dict(b_weights_inf=1.0, tput_mult_inf=2.0) if quant == "fp8" else {}
+    t = []
+    for L in (L1, L2):
+        sc = Scenario(name="latency", model=SPECS[hf],
+                      rl=RLSpec(b, 1, input_len, L, 0.0, L, prefix_caching=False, oversample_override=1.0),
+                      algo=AlgoSpec(**prec), train_hw=HWSpec("t", 1, gpus_per_node=8, **node_hw("H100", 8)),
+                      inf_hw=HWSpec("inf", 1, gpus_per_node=tp, mfu=MFU_INF, bw_eff=BW_EFF,
+                                    **inf_hw_kwargs("H100", tp, DECODE_MEM_UTIL)),
+                      net=NetSpec(bandwidth=NET_BW), verify=VerifySpec())
+        with patched(True):
+            t.append(model.rollout_terms(sc).t_rollout)
+    return (t[1] - t[0]) / (L2 - L1)
+
+
+def cmd_latency(a):
+    files = sorted(glob.glob(str(DATA / "decode_latency" / "*.json")))
+    if not files:
+        sys.exit(f"no results in {DATA / 'decode_latency'}")
+    recs = [json.loads(Path(f).read_text()) for f in files]
+    tp1 = {}                         # baseline: the smallest TP measured for that model, precision and batch
+    for r in sorted((r for r in recs if r["mode"] == "fixed"), key=lambda r: -r["tp"]):
+        for x in r["fixed"]:
+            tp1[(r["model"], r["quant"], x["batch"])] = (r["tp"], x["tpot_s"])
+    print("fixed lengths (random prompts, greedy): time per output token")
+    print(f"{'model':<16}{'tp':>3}{'prec':>6}{'b':>4}{'meas ms':>9}{'model ms':>10}{'meas/model':>11}"
+          f"{'vs TP1':>8}{'ideal':>7}")
+    for r in recs:
+        if r["mode"] != "fixed" or r["model"] not in SPECS:
+            continue
+        for x in r["fixed"]:
+            m = x["tpot_s"]
+            p = model_tpot(r["model"], r["tp"], x["batch"], x["input_len"], *x["lens"], quant=r["quant"])
+            t0, base = tp1.get((r["model"], r["quant"], x["batch"]), (r["tp"], None))
+            sc = f"{m / base:>8.2f}{t0 / r['tp']:>7.2f}" if base and r["tp"] > t0 else ""
+            print(f"{r['model'].split('/')[-1]:<16}{r['tp']:>3}{r['quant'] or 'bf16':>6}{x['batch']:>4}"
+                  f"{m * 1e3:>9.2f}{p * 1e3:>10.2f}{m / p:>11.2f}{sc}")
+    print("\nmeas/model > 1: slower than the model (it assumes bw_eff "
+          f"{BW_EFF} and no TP communication). 'vs TP1' = time relative to the same model at its smallest measured TP; ideal = that TP / TP.")
+    real = [r for r in recs if r["mode"] == "real"]
+    if real:
+        base = {(r["model"], r["tp"], x["batch"]): x["tok_s_per_seq"] for r in real if not r["spec"] or r["spec"] == "none"
+                for x in r["real"]}
+        print("\nreal math prompts (temperature 1, thinking): output tok/s per sequence")
+        print(f"{'model':<16}{'tp':>3}{'spec':>10}{'b':>4}{'tok/s/seq':>11}{'speed-up':>10}{'accept':>8}")
+        for r in real:
+            for x in r["real"]:
+                b0 = base.get((r["model"], r["tp"], x["batch"]))
+                sp = (r["spec"] or "none").split(":")[0]
+                acc = f"{x['acceptance']:.2f}" if x.get("acceptance") is not None else "-"
+                print(f"{r['model'].split('/')[-1]:<16}{r['tp']:>3}{sp:>10}{x['batch']:>4}{x['tok_s_per_seq']:>11.0f}"
+                      f"{(x['tok_s_per_seq'] / b0 if b0 else float('nan')):>10.2f}{acc:>8}")
+        print("\nThe paper's speculative-decoding sensitivity assumes 2x decode.")
+    nat = [r for r in recs if r["mode"] == "natural" and r["model"] in SPECS]
+    if nat:
+        print("\nnatural lengths (32 math prompts x G samples, temperature 1, one batch): output tok/s, and the model "
+              "at the measured E[R]/cv/prompt\nunder peak vs expected KV sizing")
+        print(f"{'model':<16}{'tp':>3}{'cap':>7}{'E[R]':>7}{'cv':>6}{'max':>7}{'cens%':>7}{'meas':>8}"
+              f"{'peak':>8}{'exp':>8}{'meas/peak':>10}{'meas/exp':>9}")
+        for r in nat:
+            x = r["natural"]
+            g = x["gen_lens"]
+            er, cv, pl = st.mean(g), st.pstdev(g) / st.mean(g), st.mean(x["prompt_lens"])
+            pred = {}
+            for prov in ("peak", "expected"):
+                sc = Scenario(name="natural", model=SPECS[r["model"]],
+                              rl=RLSpec(x["prompts"], x["gens"], round(pl), er, cv, x["max_tokens"],
+                                        oversample_override=1.0),
+                              algo=AlgoSpec(kv_provisioning=prov),
+                              train_hw=HWSpec("t", 1, gpus_per_node=8, **node_hw("H100", 8)),
+                              inf_hw=HWSpec("inf", 1, gpus_per_node=r["tp"], mfu=MFU_INF, bw_eff=BW_EFF,
+                                            **inf_hw_kwargs("H100", r["tp"], r.get("mem", DECODE_MEM_UTIL))),
+                              net=NetSpec(bandwidth=NET_BW), verify=VerifySpec())
+                with patched(True):
+                    pred[prov] = len(g) * er / model.rollout_terms(sc).t_rollout
+            m = x["out_tok_s"]
+            print(f"{r['model'].split('/')[-1]:<16}{r['tp']:>3}{x['cap']:>7}{er:>7.0f}{cv:>6.2f}{max(g):>7}"
+                  f"{100 * x['censored']:>7.1f}{m:>8.0f}{pred['peak']:>8.0f}{pred['expected']:>8.0f}"
+                  f"{m / pred['peak']:>10.2f}{m / pred['expected']:>9.2f}")
+        print("\nThe model assumes every sequence runs to E[R] in waves; one batch also ends on its longest sample "
+              "(the tail), which the model doesn't charge.")
+
+
 # ---------------------------------------------------------------------------------------------------------
 # split sweep
 # ---------------------------------------------------------------------------------------------------------
@@ -496,7 +589,7 @@ def cmd_split(a):
         c = DATA / i / "compare.json"
         if c.exists():
             j = json.loads(c.read_text())
-            meas[runs.get(i).gen_gpus] = (j["measured"]["t_step"], j["er"])
+            meas[runs.get(i).gen_gpus] = (j["measured"]["t_step"], j["er"], i)
     if not meas:
         sys.exit("run `compare` on the split runs first")
     er = st.mean(v[1] for v in meas.values())
@@ -505,8 +598,10 @@ def cmd_split(a):
     best_m = min(meas, key=lambda g: meas[g][0])
     pred = {}
     for g in range(1, 8):
+        # A measured split is predicted from its own run config and E[R] (as `compare` does: some runs add
+        # activation checkpointing or a smaller log-prob micro-batch to fit); unmeasured splits use d4b's.
         try:
-            p = sim(base, er, gen_gpus=g)
+            p = sim(runs.get(meas[g][2]), meas[g][1]) if g in meas else sim(base, er, gen_gpus=g)
         except Exception:  # noqa: BLE001
             continue
         pred[g] = p["t_step"]
@@ -514,6 +609,179 @@ def cmd_split(a):
         print(f"{g:>4}{8 - g:>6}{mm}{p['t_step']:>10.0f}  {p['bottleneck']}")
     best_p = min(pred, key=pred.get)
     print(f"\noptimal split: measured gen={best_m} (of those run), model gen={best_p}")
+
+
+STAGE_RUNS = ["d4b", "d8b", "d14b", "s4b-g2", "s4b-g6", "s4b-g7", "l8b", "d8b-2n", "d32b-4n", "m30-4n", "m30-3n",
+              "m30-4n-tcp"]
+
+
+def cmd_stages(a):
+    """Every stage of every compared run, measured vs model (now), not just the binding one. The update is split
+    as the model counts it: log-prob pass = recomp_old forward-equivalents of the (3 + recomp_act + recomp_old)
+    total, training = the rest. Rollout: the step for rollout-bound runs; for update-bound runs the slowest
+    trajectory capped at the step (generation then runs alone after each weight update, so that is one batch's
+    generation time). NeMo's generation tok/s is per step wall time, so it can't be used there."""
+    print(f"{'run':<11}{'bound':>8}  {'step m/p':>16}  {'rollout m/p':>16}  {'logprob m/p':>16}  {'train m/p':>16}"
+          f"  {'refit m/p':>10}  trainer layout")
+    for i in STAGE_RUNS:
+        d = DATA / i
+        if not (d / "compare.json").exists():
+            continue
+        c = json.loads((d / "compare.json").read_text())
+        run = runs.Run(**json.loads((d / "run.json").read_text()))
+        by = load_metrics(d)
+        med = lambda t: st.median(steady(by[t])) if t in by else float("nan")  # noqa: E731
+        sc = scenario(run, c["er"], c["cv"], prompt_len=c["prompt"])
+        p = sim(run, c["er"], c["cv"], prompt_len=c["prompt"])
+        coef = 3 + sc.algo.recomp_act + sc.algo.recomp_old
+        m = c["measured"]
+        rollout_bound = med("timing/train/exposed_generation") > 0.1 * m["t_step"]
+        roll = m["t_step"] if rollout_bound else min(m["rollout"], m["t_step"])
+        cells = [(m["t_step"], p["t_step"]), (roll, p["rollout"]),
+                 (med("timing/train/policy_and_reference_logprobs"), p["update"] * sc.algo.recomp_old / coef),
+                 (med("timing/train/policy_training"), p["update"] * (3 + sc.algo.recomp_act) / coef)]
+        f = lambda x, y: f"{x:5.0f}/{y:<5.0f}{x / y:5.2f}"  # noqa: E731
+        lay = f"TP{run.train_tp or '?'} PP{run.train_pp or '?'}" + (f" EP{run.train_ep}" if run.train_ep else "")
+        lay = lay if run.train_tp else "recipe"
+        print(f"{i:<11}{'rollout' if rollout_bound else 'update':>8}  " + "  ".join(f(x, y) for x, y in cells)
+              + f"  {m['broadcast']:4.1f}/{p['broadcast']:<4.1f}  {lay}{' ckpt' if sc.algo.recomp_act else ''}")
+    print("\nm/p = measured / model (s). Rollout in update-bound runs is the slowest trajectory, capped at the step.")
+
+
+def cmd_moebench(a):
+    """pod/moe_layer_bench.py results: MoE vs dense layer stacks with equal active FLOPs, one GPU."""
+    files = sorted(glob.glob(str(DATA / "moe_bench" / "*.json")))
+    if not files:
+        sys.exit(f"no results in {DATA / 'moe_bench'}")
+    R = {Path(f).stem: json.loads(Path(f).read_text()) for f in files}
+    print(f"{'config':<18}{'tokens':>7}{'tok/exp':>8}{'fwd ms':>8}{'MFU fwd':>8}{'train ms':>9}{'MFU train':>10}"
+          f"{'attn eff':>9}{'MLP eff':>8}{'GPU busy f/t':>14}")
+    for k, r in R.items():
+        busy = f"{r['kernels_fwd']['gpu_busy_frac']:.0%}/{r['kernels_train']['gpu_busy_frac']:.0%}"
+        print(f"{k:<18}{r['tokens']:>7}{(r['tokens_per_expert'] or '-'):>8}{r['fwd_ms']:>8.1f}{r['mfu_fwd']:>8.3f}"
+              f"{r['train_ms']:>9.1f}{r['mfu_train']:>10.3f}{r['attn_eff_fwd']:>9.3f}{r['mlp_eff_fwd']:>8.3f}{busy:>14}")
+    print("\nMLP eff: MLP FLOPs / time in the expert GEMMs (MoE) or the dense MLP, forward. GPU busy: kernel time / wall.")
+    for k, r in R.items():
+        if not k.startswith("moe"):
+            continue
+        d = R.get("dense_b" + k.rsplit("_b", 1)[1].split("_cap")[0])
+        print(f"\n{k} forward, ms (all layers): " + ", ".join(f"{m} {v:.1f}" for m, v in r["fwd_modules_ms"].items()))
+        if d:
+            extra = r["fwd_modules_ms"]["mlp"] - d["fwd_modules_ms"]["mlp"]
+            print(f"  MoE MLP block vs dense MLP: {r['fwd_modules_ms']['mlp']:.1f} vs {d['fwd_modules_ms']['mlp']:.1f} ms "
+                  f"(+{extra:.1f}); whole step fwd {r['fwd_ms'] / d['fwd_ms']:.2f}x, train {r['train_ms'] / d['train_ms']:.2f}x dense")
+        for lab in ("kernels_fwd", "kernels_train"):
+            kc = r[lab]
+            tot = kc["gpu_busy_ms"]
+            print(f"  {lab[8:]:<6} kernel time by class: " + ", ".join(
+                f"{c} {100 * v / tot:.0f}%" for c, v in kc["classes"].items() if v / tot >= 0.02))
+    hosted = {k: r for k, r in R.items() if "host_fwd" in r}
+    if hosted:
+        print("\nhost side (CPU profile; wall is inflated by the profiler): time blocked on the GPU, syncs and launches")
+        print(f"{'config':<18}{'pass':>6}{'wall ms':>9}{'blocked ms':>11}{'blocked %':>10}{'syncs/layer':>12}"
+              f"{'launch/layer':>13}{'act kB/tok/layer':>17}")
+        for k, r in hosted.items():
+            for lab in ("fwd", "train"):
+                h = r[f"host_{lab}"]
+                mem = f"{r['memory']['act_bytes_per_token_layer'] / 1e3:>17.1f}" if lab == "train" else ""
+                print(f"{k:<18}{lab:>6}{h['wall_ms_profiled']:>9.1f}{h['host_blocked_ms']:>11.1f}"
+                      f"{100 * h['host_blocked_frac']:>9.0f}%{h['syncs_per_layer']:>12.1f}{h['launches_per_layer']:>13.0f}{mem}")
+        print("GPU idle with the host rarely blocked = launch/Python-bound; idle with the host often blocked = sync-bound. "
+              "The capacity (_cap) runs remove the per-layer sync.")
+    # Fixed cost per micro-batch: forward time vs tokens at batch 1 (seq 512-4096) -> intercept and per-token slope
+    for mode in ("moe16", "dense"):
+        pts = sorted((r["tokens"], r["fwd_ms"], r["train_ms"]) for k, r in R.items()
+                     if k.startswith(mode + "_b1") and "_cap" not in k and "_g" not in k)
+        if len(pts) >= 3:
+            print(f"\n{mode}, batch 1, seq 512-4096 (4 layers): time = fixed + per-token x tokens")
+            for i, lab in ((1, "forward"), (2, "fwd+bwd")):
+                xs, ys = [p[0] for p in pts], [p[i] for p in pts]
+                mx, my = st.mean(xs), st.mean(ys)
+                b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs)
+                c = my - b * mx
+                print(f"  {lab:<8} fixed {c:6.1f} ms ({c / 4:.2f} ms per layer), {b * 1e3:.2f} ms per 1k tokens; "
+                      f"fixed share at 4k tokens {c / (c + b * 4096):.0%}, at 16k {c / (c + b * 16384):.0%}")
+            print("  (attention grows faster than linearly with seq, so the fit slightly overstates the fixed part)")
+    # Memory: the real EP8 x PP2 trainer GPU, from one EP8 rank's measured activation bytes (moe16)
+    acts = sorted(r["memory"]["act_bytes_per_token_layer"] for k, r in R.items()
+                  if k.startswith("moe16") and "memory" in r and "_cap" not in k and "_s" not in k)   # 4k sequences
+    if acts:
+        lo, hi = acts[0], acts[-1]
+        routed = 48 * 128 * 3 * 2048 * 768 / 16          # expert params per GPU (EP8 x PP2)
+        dense = 24 * 19.2e6 + 151936 * 2048              # attention + router per stage, plus embedding or LM head
+        static = routed * 18 + dense * (6 + 12 / 8)      # bf16 param + fp32 grad + fp32 Adam (+master); dense parts sharded by DP 8
+        print(f"\nreal trainer GPU (Qwen3-30B-A3B, EP8 x PP2, 24 layers per stage), estimate: static ~{static / 1e9:.0f} GB "
+              f"(weights, fp32 grads, Adam; distributed optimizer); activations {lo / 1e3:.0f}-{hi / 1e3:.0f} kB/token/layer "
+              f"measured (moe16 at 4k-token sequences)")
+        for tm in (4096, 8192, 16384):
+            a_lo, a_hi = (x * 24 * tm * 2 / 1e9 for x in (lo, hi))   # 1F1B with PP2: stage 0 holds 2 micro-batches
+            logits = tm * 151936 * 4 / 1e9                 # fp32 logits on the last stage
+            print(f"  {tm // 1024:>2}k-token micro-batch: activations ~{a_lo:.0f}-{a_hi:.0f} GB (+ ~{logits:.0f} GB logits on the "
+                  f"last stage) -> ~{static / 1e9 + a_lo:.0f}-{static / 1e9 + a_hi:.0f} GB of 80")
+        print("  rough: excludes allocator fragmentation, NCCL/EP buffers and workspace (several GB)")
+    gr = {k: r["graph"] for k, r in R.items() if "graph" in r}
+    if gr:
+        print("\nCUDA-graph replay of the same block, same process (eager -> graph)")
+        print(f"{'config':<24}{'pass':>6}{'eager ms':>10}{'graph ms':>10}{'speed-up':>9}{'MFU eager':>10}{'MFU graph':>10}")
+        for k, x in gr.items():
+            if "error" in x:
+                print(f"{k:<24}{x['pass_']:>6}   FAILED: {x['error'][:150]}")
+                continue
+            print(f"{k:<24}{x['pass_']:>6}{x['eager_ms']:>10.1f}{x['graph_ms']:>10.1f}{x['speedup']:>8.2f}x"
+                  f"{x['mfu_eager']:>10.3f}{x['mfu_graph']:>10.3f}")
+        print("If the host-overhead explanation holds, moe16 at 4k tokens gains far more than at 16k, and lands near "
+              "its 16k efficiency (~0.4).")
+    print("\nSession C reference (NeMo trainer, EP8 x PP2): log-prob pass ~0.16 of peak, training ~0.12; dense 32B "
+          "~0.38 / ~0.34. moe16 = one EP8 rank's slice (16 local experts, ~T/2 tokens each); moe at batch 8 has the same "
+          "tokens per expert but 128 GEMM pieces.")
+
+
+def cmd_moewidth(a):
+    """pod/moe_width.sh: one EP rank's layer slice of Qwen3-30B-A3B / Qwen3-235B-A22B / DeepSeek-V3 on one GPU, at
+    NeMo's 4k-token micro-batch: eager (dropless), sync-free + CUDA graphs, the 16k GPU-bound reference, dense control."""
+    files = sorted(glob.glob(str(DATA / "moe_width" / "*.json")))
+    if not files:
+        sys.exit(f"no results in {DATA / 'moe_width'}")
+    R = {Path(f).stem: json.loads(Path(f).read_text()) for f in files}
+    names = {"q30": "Qwen3-30B-A3B", "q235": "Qwen3-235B-A22B", "dsv3": "DeepSeek-V3"}
+    g = lambda k, f: R[k][f] if k in R and f in R[k] else None  # noqa: E731
+    fmt = lambda v: f"{v:.2f}" if isinstance(v, (int, float)) else "  - "  # noqa: E731
+    print("Efficiency (fraction of bf16 peak, layer FLOPs) of one expert-parallel rank's slice; fwd / fwd+bwd\n")
+    print(f"{'model':<17}{'MoE 4k eager':>14}{'busy':>6}{'MoE 4k graph':>14}{'MoE 16k':>13}{'dense 4k':>13}"
+          f"{'dense 16k':>13}{'MoE/dense 4k':>14}{'graphed':>13}")
+    for arch in ("q30", "q235", "dsv3"):
+        e = f"{arch}_moe16_b1"
+        if e not in R:
+            continue
+        gf, gt = R.get(f"{arch}_moe16_b1_cap1.0_gfwd", {}).get("graph", {}), R.get(f"{arch}_moe16_b1_cap1.0_gtrain", {}).get("graph", {})
+        d1, d4, m4 = f"{arch}_dense_b1", f"{arch}_dense_b4", f"{arch}_moe16_b4_cap1.0"
+        busy = R[e]["kernels_fwd"]["gpu_busy_frac"]
+        ratio = (g(e, "mfu_fwd") / g(d1, "mfu_fwd"), g(e, "mfu_train") / g(d1, "mfu_train")) if g(d1, "mfu_fwd") else (None, None)
+        gratio = (gf.get("mfu_graph", 0) / g(d1, "mfu_fwd"), gt.get("mfu_graph", 0) / g(d1, "mfu_train")) \
+            if g(d1, "mfu_fwd") and gf.get("mfu_graph") and gt.get("mfu_graph") else (None, None)
+        pair = lambda x, y: f"{fmt(x)} / {fmt(y)}"  # noqa: E731
+        print(f"{names[arch]:<17}{pair(g(e, 'mfu_fwd'), g(e, 'mfu_train')):>14}{busy:>6.0%}"
+              f"{pair(gf.get('mfu_graph'), gt.get('mfu_graph')):>14}{pair(g(m4, 'mfu_fwd'), g(m4, 'mfu_train')):>13}"
+              f"{pair(g(d1, 'mfu_fwd'), g(d1, 'mfu_train')):>13}{pair(g(d4, 'mfu_fwd'), g(d4, 'mfu_train')):>13}"
+              f"{pair(*ratio):>14}{pair(*gratio):>13}")
+    print("\nbusy = GPU-busy share of the eager 4k forward. MoE/dense = eager MoE as a fraction of the dense control at "
+          "4k; 'graphed' = the same with the MoE pass as a CUDA graph.")
+    print("\nhost overhead per layer and graph correctness:")
+    for arch in ("q30", "q235", "dsv3"):
+        for p_ in ("fwd", "train"):
+            r = R.get(f"{arch}_moe16_b1_cap1.0_g{p_}")
+            if not r or "graph" not in r:
+                continue
+            gr = r["graph"]
+            if "error" in gr:
+                print(f"  {names[arch]:<17}{p_:<6} graph FAILED: {gr['error'][:150]}")
+                continue
+            saved = (gr["eager_ms"] - gr["graph_ms"]) / r["args"]["layers"]
+            chk = ", ".join(f"{k.split('[')[0]} {v:.0e}" for k, v in (gr.get("check") or {}).items() if v is not None)
+            print(f"  {names[arch]:<17}{p_:<6} eager {gr['eager_ms']:6.1f} -> graph {gr['graph_ms']:6.1f} ms "
+                  f"({gr['speedup']:.2f}x; {saved:.2f} ms saved per layer); graph vs eager: {chk or 'no check'}")
+    print("\nSession C (NeMo, Qwen3-30B-A3B, EP8 x PP2): trainer 0.13 vs dense 32B 0.37 (ratio ~0.35). Relative "
+          "errors ~1e-3 are bf16 noise; ~1 would mean the graph skipped work.")
 
 
 def cmd_summary(a):
@@ -543,7 +811,7 @@ def cmd_archive(a):
         sys.exit(f"no {RAW}: nothing to archive")
     n = 0
     for d in sorted(p for p in RAW.iterdir() if p.is_dir()):
-        if d.name.startswith("decode"):
+        if d.name.startswith("decode") or d.name in ("moe_bench", "moe_width"):
             files = sorted(d.glob("*.json"))
             if files:
                 (ARCHIVE / d.name).mkdir(parents=True, exist_ok=True)
@@ -575,6 +843,7 @@ if __name__ == "__main__":
     s = sub.add_parser("predict"); s.add_argument("ids", nargs="*"); s.add_argument("--force", action="store_true")
     s = sub.add_parser("compare"); s.add_argument("id")
     sub.add_parser("decode"); sub.add_parser("split"); sub.add_parser("summary"); sub.add_parser("archive")
+    sub.add_parser("latency"); sub.add_parser("stages"); sub.add_parser("moebench"); sub.add_parser("moewidth")
     a = ap.parse_args()
-    {"plan": cmd_plan, "predict": cmd_predict, "compare": cmd_compare, "decode": cmd_decode,
+    {"plan": cmd_plan, "predict": cmd_predict, "compare": cmd_compare, "decode": cmd_decode, "latency": cmd_latency, "stages": cmd_stages, "moebench": cmd_moebench, "moewidth": cmd_moewidth,
      "split": cmd_split, "summary": cmd_summary, "archive": cmd_archive}[a.cmd](a)

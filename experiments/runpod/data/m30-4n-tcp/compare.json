@@ -1,0 +1,80 @@
+{
+ "id": "m30-4n-tcp",
+ "er": 3101.7537841796875,
+ "cv": 0.3898815861637883,
+ "prompt": 108.2677001953125,
+ "lengths": {
+  "n": 8192,
+  "steps": 4,
+  "er": 3101.7537841796875,
+  "cv": 0.3898815861637883,
+  "p50": 3952.0,
+  "p95": 4027.0,
+  "max": 4044.0,
+  "prompt": 108.2677001953125,
+  "censored": 0.571044921875,
+  "tail_max_over_mean": 1.3045753747042088
+ },
+ "measured": {
+  "t_step": 112.25384902954102,
+  "rollout": 125.0656852722168,
+  "update": 107.85407066345215,
+  "broadcast": 0.5692389905452728
+ },
+ "predicted": {
+  "now": {
+   "t_step": 92.44490050669039,
+   "rollout": 92.44490050669039,
+   "update": 33.404955858455736,
+   "broadcast": 0.1625,
+   "bottleneck": "rollout+verify",
+   "train_fits": true,
+   "train_mem_gb": 35.49626544,
+   "inf_fits": true,
+   "seq_par": 170,
+   "n_waves": 2,
+   "decode_bound": "memory",
+   "vol_bc": 61000000000.0,
+   "tok_s_gpu": 2222.126272639918
+  },
+  "now nofix": {
+   "t_step": 36.82369560852624,
+   "rollout": 36.82369560852624,
+   "update": 33.404955858455736,
+   "broadcast": 0.1625,
+   "bottleneck": "rollout+verify",
+   "train_fits": true,
+   "train_mem_gb": 35.49626544,
+   "inf_fits": true,
+   "seq_par": 170,
+   "n_waves": 2,
+   "decode_bound": "compute",
+   "vol_bc": 61000000000.0,
+   "tok_s_gpu": 5578.588427717059
+  },
+  "pre-reg": {
+   "t_step": 92.53052783365044,
+   "rollout": 92.53052783365044,
+   "update": 33.52780137976066,
+   "broadcast": 0.1625
+  }
+ },
+ "gpu": {
+  "power_w_mean": 368.8998874214919,
+  "power_w_p95": 686.61,
+  "util_mean": 55.717839628323155,
+  "mem_gb_max": 79.1767578125
+ },
+ "tags": {
+  "step": "timing/train/total_step_time",
+  "generation": "train/trajectory_duration_s/max",
+  "gen_exposed": "timing/train/exposed_generation",
+  "logprob": "timing/train/policy_and_reference_logprobs",
+  "train": "timing/train/policy_training",
+  "refit": "timing/train/weight_sync",
+  "er": "train/mean_gen_tokens_per_sample",
+  "tok_s_gpu": "performance/tokens_per_sec_per_gpu"
+ },
+ "published": null,
+ "code_hash": "83327c816a94483a"
+}

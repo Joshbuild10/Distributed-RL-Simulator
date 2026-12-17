@@ -156,6 +156,12 @@ def overrides(run: runs.Run, log_dir: str) -> list[str]:
         if v is None and knob not in ("gen_nodes",):
             continue                                  # None = keep the recipe's value
         out.append(f"{resolve(flat, knob)}={fmt(v)}")
+    # The perf recipes refit over NCCL reshard, which refuses an FP8 vLLM unless the trainer keeps FP8 params
+    # (fp8_param=True, i.e. FP8 training). Fall back to the default collective refit (quantised on load in vLLM),
+    # the path the quickstart FP8 run used. timing/train/weight_sync is logged, so the transport change can be
+    # separated from the FP8 decode speed-up when comparing with the bf16 twin.
+    if run.gen_precision == "fp8" and flat.get("policy.generation.refit_transport") == "nccl_reshard":
+        out.append("policy.generation.refit_transport=null")
     return out
 
 
