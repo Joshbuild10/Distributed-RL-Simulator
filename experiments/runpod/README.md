@@ -84,7 +84,7 @@ python experiments/runpod/analyse.py predict
 
 ---
 
-## 2. Session A: smoke tests, downloads, decode sweep (~6 h, ~$35)
+## 2. Session A: smoke tests, downloads, decode sweep (~6 h; actual ~$105 incl. a first 1-GPU attempt)
 
 Two pods, one after the other, on the same volume:
 - **A1, 1× H100 SXM:** bootstrap, model downloads (network-bound, so on the cheapest pod), key check, `e0a`.
@@ -193,7 +193,7 @@ python experiments/runpod/analyse.py decode
 
 ---
 
-## 3. Session B: single node (8× H100 SXM, ~11 h of runs, ~$250)
+## 3. Session B: single node (8× H100 SXM, ~11 h of runs; actual 13.3 h, ~$470)
 
 Deploy as in session A but GPU count **8**. A network volume only attaches to pods in its own datacenter: if
 8× H100 SXM isn't available where the session A volume lives, create a new volume (~200 GB) in a datacenter that
@@ -238,7 +238,7 @@ Terminate the pod.
 
 ---
 
-## 3b. Session K: second 2-GPU night (2× H100 SXM, ~7-8 h unattended, ~$50)
+## 3b. Session K: second 2-GPU night (2× H100 SXM, ~8-10 h unattended, ~$90-100)
 
 Four questions (RESULTS.md, options A and C, item 3, plus small-batch decode):
 - **Rollout pipelining** (`ks1/2/4/8`, `kb1/4`): does a deeper off-policy age speed the step when the generator has
@@ -307,7 +307,7 @@ python experiments/runpod/analyse.py latency
 
 ---
 
-## 3c. MoE layer benchmark (1× H100 SXM, ~20 min, ~$1-2)
+## 3c. MoE layer benchmark (1× H100 SXM, ~20 min of runs; with 3d, actual ~2.6 h, ~$12)
 
 Why NeMo's Qwen3-30B-A3B trainer ran at ~0.13 of peak (RESULTS.md §C1, §C3). Four of the model's 48 layers at full
 width, built with NeMo-RL's own Megatron-Core and Transformer Engine, random weights (no download), against a dense
@@ -344,7 +344,7 @@ micro-batch. Batch 8 gives the expert GEMMs the token counts of the real EP8 tra
 
 ---
 
-## 3d. MoE efficiency vs model width (1× H100 SXM, ~60 min, ~$3)
+## 3d. MoE efficiency vs model width (1× H100 SXM, ~60 min, ~$5 plus setup)
 
 Does the host-bound MoE loss (§C4: ~4 ms of CPU per layer, fixed) shrink for the paper's large MoE models, whose
 layers carry 4-9x more GPU work per token? The same benchmark on one expert-parallel rank's layer slice (16 local
@@ -376,7 +376,7 @@ Random weights, no download.
 
 ---
 
-## 4. Session C: 4-node cluster (32× H100, unattended, ~4 h, ~$400)
+## 4. Session C: 4-node cluster (32× H100, unattended, ~4 h; actual ~6.3 h incl. setup, ~$970)
 
 Runs unattended and terminates itself. Instant Clusters can't be stopped, only terminated, and termination deletes
 each node's own disk, so **everything lives on one network volume shared by all four nodes** (mounted at

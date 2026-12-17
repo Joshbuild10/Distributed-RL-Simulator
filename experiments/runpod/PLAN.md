@@ -122,18 +122,33 @@ pause (it is a step ahead), and rollout-bound if the trainer waits for data.
 `analyse.py compare` then runs the model on the same scenario **at the measured lengths**, so any remaining
 mismatch is the model's timing physics, not a wrong length guess.
 
-## Budget (model estimate at the assumed E[R]; real steps may be up to ~2× longer)
+## Cost (actual, updated 2026-12-17)
 
-| | GPU-time |
-|---|---|
-| A: 2 GPUs × ~4 h | ~$25 |
-| B: runs ~10.5 h | ~$250 |
-| C: runs ~3 h + ~45 min cluster setup | ~$400 |
-| MoE bench: 1 GPU × ~1.5 h | ~$5 |
-| K: 2 GPUs × ~8-10 h | ~$50-60 |
-| D (optional) | ~$50 |
-| Contingency (setup mistakes, reruns, idle) | ~$400 |
-| **Total** | **~$1.2k** |
+Prices: H100 SXM on Secure Cloud (required for network volumes) **$4.39 per GPU-hour** (RunPod API, `gpuTypes`
+`securePrice`, 2026-12-17); Instant Cluster H100 SXM **$4.79 per GPU-hour** (RunPod pricing page as reported by
+a third-party tracker, 2026-11; the API does not list cluster prices); H200 SXM $5.29. Billing per second from
+deploy to stop/terminate. Each pod/cluster counts **1 h of setup before its first logged activity** (first
+pasted pod output or run start, whichever is earlier); the end is the logged stop, or the last logged activity
+where no stop was logged. Times UTC.
+
+| attempt | hardware | billed span | hours | GPU-h | cost |
+|---|---|---|---|---|---|
+| A1 | 1x H100 pod (first datacenter; abandoned when GPUs ran out) | 12-14 18:14 - 21:15 | 3.0 | 3 | $13 |
+| A2 | 2x H100 pod: `e0b`, decode sweep, overnight `o-*` (stopped 07:00), restart to download | 12-14 21:11 - 12-15 07:51 (stopped 07:00-07:13) | 10.5 | 21 | $92 |
+| B | 8x H100 pod: `d8b` ... `s4b-g2` | 12-15 08:38 - 21:55 | 13.3 | 106 | $466 |
+| C | 4x8 H100 Instant Cluster: setup failures and relaunches from 23:15, queue 01:25 - 04:15 | 12-16 22:01 - 12-17 04:20 | 6.3 | 202 | $969 |
+| MoE bench | 1x H100 pod: session C download, `moe_bench`, `moe_width` | 12-17 06:12 - 08:50 | 2.6 | 3 | $12 |
+| K | 2x H100 pod (projected: queue ~8-10 h from ~10:00) | 12-17 08:31 - ~18:30-20:00 | 10-11.5 | 20-23 | $88-101 |
+| **Total GPU** | | | | **~355** | **~$1.64k** |
+| Network volumes | $0.07 per GB-month; ~300-650 GB per volume, 3-4 volumes over ~4 days | | | | ~$10-20 |
+| D (optional, not run) | 8x H200: ~2 h runs + 1 h setup | | 3 | 24 | ~$130 |
+
+Uncertain: whether the cluster's self-termination (`terminate_self.sh`) ended billing at ~04:20. If it ran until
+results were fetched (~06:45), session C costs ~$370 more (~$1.34k). Check the RunPod billing page. Volumes keep
+billing until deleted: delete the first-datacenter volume (A1) and any other volume no longer used.
+
+Earlier estimates in this file and the runbook assumed ~$2.4-3 per GPU-hour and no setup time; the actual rate
+is ~1.5-2x that, and setup/debugging added 1-2 h per attempt (2+ h on the cluster).
 
 Decision points: after A (stack works, tags parse) before buying B; after `d8b` in B (within ~2× of the
 prediction, memory fits) before queueing the rest; after B before buying C.
