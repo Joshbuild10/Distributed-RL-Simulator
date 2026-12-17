@@ -18,6 +18,7 @@ experiments/response_lengths/.qwen_tokenizer.json
 experiments/runpod/runs/
 experiments/runpod/*.tgz
 experiments/runpod/*key*
+experiments/runpod/SESSION_*_LOG.md
 experiments/runpod/id_*
 !experiments/runpod/data/**/*.txt
 data/*

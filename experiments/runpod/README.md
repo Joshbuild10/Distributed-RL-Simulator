@@ -9,7 +9,6 @@ experiments/runpod/
   PLAN.md            the original plan: what and why
   README.md          this runbook
   RESULTS.md         results, session by session, and what they mean for the model
-  SESSION_C_LOG.md   session C (4-node cluster): failures hit and their fixes
   runs.py            the run registry (edit runs here, nowhere else)
   analyse.py         laptop: plan / predict / compare / decode / latency / split / stages / moebench /
                      moewidth / summary / archive

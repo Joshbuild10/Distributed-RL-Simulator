@@ -20,7 +20,7 @@ latency | stages | moebench | moewidth | summary>`.
 |---|---|---|---|
 | A | 1-2x H100 | smoke tests, vLLM decode sweep (bf16 + FP8), overnight small-model RL runs | done; overnight RL runs failed (§A4) |
 | B | 8x H100, one node | dense size sweep, generation/training split sweep, 16k long-context run | done |
-| C | 4 nodes, 32x H100 | multi-node dense + MoE RL, small-batch decode latency to TP8 | done (2026-12-17); setup log in [SESSION_C_LOG.md](SESSION_C_LOG.md) |
+| C | 4 nodes, 32x H100 | multi-node dense + MoE RL, small-batch decode latency to TP8 | done (2026-12-17) |
 | MoE bench | 1x H100 | MoE vs dense layer efficiency, host-overhead tests, CUDA graphs, model width (§C4-C5) | done (2026-12-17) |
 | K | 2x H100 | rollout staleness (pipelining), in-loop FP8 rollout, speculative decoding, natural-length KV | running (started 2026-12-17) |
 
@@ -285,7 +285,7 @@ Implied efficiency from `compare`, covering the log-prob and training passes:
 
 RunPod Instant Cluster, InfiniBand between nodes (`NET/IB` confirmed). 8 steps per run, steps 1-2 dropped (6 steady
 steps; 4 for `m30-4n-tcp`). Setup failures and fixes (volume full, NCCL CollNet mismatch, checkpoint-conversion
-race, DeepEP compile): [SESSION_C_LOG.md](SESSION_C_LOG.md). 4k cap, so ~60% of samples hit the cap as in session B.
+race, DeepEP compile) are fixed in the scripts (`pod/ray_cluster.sh`, `pod/bootstrap.sh`, `pod/cluster_night.sh`). 4k cap, so ~60% of samples hit the cap as in session B.
 
 ### C1. RL step time
 

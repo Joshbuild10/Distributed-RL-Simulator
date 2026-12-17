@@ -1,7 +1,7 @@
 # RunPod profiling plan: measured RL steps vs the model
 
-The plan as written before session A; kept for the reasoning behind the runs. What was run and found:
-`RESULTS.md`. Step-by-step instructions: `README.md`.
+The plan and the reasons behind each run, extended as sessions were added (the MoE layer benchmarks and
+session K came out of session C's results). What was run and found: `RESULTS.md`. Step-by-step instructions: `README.md`.
 Run list: `python experiments/runpod/runs.py list`. Predicted step times and cost: `python experiments/runpod/analyse.py plan`.
 
 ## Goal
@@ -22,6 +22,12 @@ code) before any GPU time is bought.
 | 16k long-context leg (l8b) | quadratic attention/KV terms, E[R²], the A-vii length tail |
 | GPU board power (1 Hz `nvidia-smi`) | half of the A-viii facility power factor |
 | Exact NeMo recipe (m30-4n) | three-way: NeMo published 111 s ↔ our run ↔ model (pre-registered 96 s) |
+| Batch-1 to 8 decode latency, TP1-TP8, bf16 vs FP8 (session C node 3, `pod/latency_sweep.sh`) | small-batch decode: weight reads + per-layer TP all-reduce latency (the 405B TP16 ceiling term) |
+| MoE vs dense layer efficiency on one GPU (`pod/moe_layer_bench.py`, `moe_bench.sh`, `moe_width.sh`) | where the MoE trainer loses efficiency (0.13 in m30-4n): host overhead vs GEMM shape vs memory; CUDA graphs; Qwen3-235B / DeepSeek-V3 width |
+| Step time vs max trajectory age, small vs full generator (`ks1-8`, `kb1/4`) | `k_rollout` dividing the rollout; does age 1 already overlap two batches |
+| NeMo FP8 rollout in the loop (`ks1-fp8`, `kb1-fp8`) | `tput_mult_inf` / `b_weights_inf` for FP8 in both regimes, incl. the refit cost |
+| Speculative decoding (n-gram, EAGLE-3) on real math prompts at temperature 1 | evader lever on small-batch decode, not in the model |
+| Rollouts at natural lengths, 16k / 32k caps (4B, 8B) | where paged KV sits between peak and expected sizing; real length distribution |
 
 ## Runs
 
@@ -30,7 +36,12 @@ code) before any GPU time is bought.
 | A | 2× H100 SXM pod | `e0a`, `e0b`, decode sweep | smoke tests, all setup debugging, model downloads, E1a |
 | B | 8× H100 SXM pod | `d8b` first, then `d4b d14b s4b-g2 s4b-g6 s4b-g7 l8b` | dense sweep, split sweep, long context |
 | C | 4× 8 H100 Instant Cluster | `m30-4n d32b-4n m30-4n-tcp`, then `m30-3n d8b-2n` with node 3 on batch-1 decode latency (TP4/TP8, 32B + 72B); unattended via `pod/cluster_night.sh` | NeMo reproduction, MoE, dense 32B, node scaling, TCP, decode latency |
+| MoE bench | 1× H100 SXM pod | `pod/moe_bench.sh`, `pod/moe_width.sh` (no RL) | MoE layer efficiency: host overhead, CUDA graphs, model width |
+| K | 2× H100 SXM pod, unattended (`pod/night_k.sh`) | `ks1 ks2 ks4 ks8 ks1-fp8 kb1 kb4 kb1-fp8 ks1-r`, then the latency sweep (fixed, speculative decoding, natural lengths) | rollout staleness, in-loop FP8, speculative decoding, KV sizing at natural lengths |
 | D (optional) | 8× H200 pod | `d8b-h200` + decode | GPU family: HBM-bandwidth scaling |
+
+Session A's overnight queue (`o-*`: batch, FP8 and trajectory-age runs on Qwen3-1.7B) completed no steps (RESULTS
+§A4); session K re-asks its staleness and FP8 questions on session B's proven trainer path.
 
 Why the MoE runs are all multi-node: Qwen3-30B-A3B's trainer needs the recipe's 16 GPUs (EP8 × PP2); 8 H100s
 can't hold its weights + fp32 grads + Adam. A single node is dense-only. The 3-node MoE run keeps the recipe's
@@ -118,6 +129,8 @@ mismatch is the model's timing physics, not a wrong length guess.
 | A: 2 GPUs × ~4 h | ~$25 |
 | B: runs ~10.5 h | ~$250 |
 | C: runs ~3 h + ~45 min cluster setup | ~$400 |
+| MoE bench: 1 GPU × ~1.5 h | ~$5 |
+| K: 2 GPUs × ~8-10 h | ~$50-60 |
 | D (optional) | ~$50 |
 | Contingency (setup mistakes, reruns, idle) | ~$400 |
 | **Total** | **~$1.2k** |
@@ -130,4 +143,5 @@ prediction, memory fits) before queueing the rest; after B before buying C.
 `analyse.py compare <id>` writes `runs/<id>/compare.json`: measured vs predicted per stage (current model, and the
 pre-registered curve interpolated at the measured E[R]; MoE runs also without the MoE fix), tok/s/GPU, implied
 trainer MFU, rollout scale factor, refit bandwidth, GPU power. `decode`, `split` and `summary` aggregate.
-Write-up target: `experiments/RUNPOD_PROFILING.md` plus a row in `validation/REPORT.md`, once results exist.
+`latency`, `stages`, `moebench` and `moewidth` cover the decode-latency, per-stage and MoE layer results. Write-up:
+`RESULTS.md`.
