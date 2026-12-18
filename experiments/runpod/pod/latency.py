@@ -101,8 +101,10 @@ def run_natural(llm, a, rec):
     model's peak and expected KV sizing at the measured length distribution."""
     tok = llm.get_tokenizer()
     probs = json.loads((HERE / "math_prompts.json").read_text())
-    ids = [tok.apply_chat_template([{"role": "user", "content": p}], tokenize=True, add_generation_prompt=True)
-           for p in probs]
+    # Render to text, then encode: apply_chat_template(tokenize=True) returns a BatchEncoding in recent transformers
+    texts = [tok.apply_chat_template([{"role": "user", "content": p}], tokenize=False, add_generation_prompt=True)
+             for p in probs]
+    ids = [list(tok.encode(t, add_special_tokens=False)) for t in texts]
     plen = max(len(x) for x in ids)
     sp = SamplingParams(n=a.gens, temperature=1.0, top_p=1.0, max_tokens=a.cap - plen, seed=0)
     llm.generate([{"prompt_token_ids": ids[0]}], SamplingParams(max_tokens=32), use_tqdm=False)   # warm-up
@@ -121,6 +123,7 @@ def main():
     ap.add_argument("--model", required=True)
     ap.add_argument("--tp", type=int, default=1)
     ap.add_argument("--quant", default=None)                 # fp8 = vLLM online FP8 (weights + activations)
+    ap.add_argument("--kv-dtype", default="auto")            # fp8 = FP8 KV cache (vLLM, unit scales)
     ap.add_argument("--spec", default=None)                  # none | ngram | eagle3:<draft repo>
     ap.add_argument("--spec-k", type=int, default=3)
     ap.add_argument("--mode", choices=["fixed", "real", "natural"], default="fixed")
@@ -139,12 +142,12 @@ def main():
     a.batches = [int(x) for x in a.batches.split(",")]
     a.lens = [int(x) for x in a.lens.split(",")]
     max_len = a.cap if a.mode == "natural" else max(a.input_len + a.lens[1], 1024 + a.real_max_tokens) + 64
-    llm = LLM(model=a.model, tensor_parallel_size=a.tp, quantization=a.quant, gpu_memory_utilization=a.mem,
+    llm = LLM(model=a.model, tensor_parallel_size=a.tp, quantization=a.quant, kv_cache_dtype=a.kv_dtype, gpu_memory_utilization=a.mem,
               max_model_len=max_len, seed=0, speculative_config=spec_config(a.spec, a.spec_k))
     import vllm
-    rec = dict(model=a.model, tp=a.tp, quant=a.quant, spec=a.spec, spec_k=a.spec_k, mode=a.mode, mem=a.mem,
+    rec = dict(model=a.model, tp=a.tp, quant=a.quant, kv_dtype=a.kv_dtype, spec=a.spec, spec_k=a.spec_k, mode=a.mode, mem=a.mem,
                vllm=vllm.__version__, fixed=[], real=[])
-    print(f"== {a.model} tp{a.tp} quant={a.quant} spec={a.spec} mode={a.mode}", flush=True)
+    print(f"== {a.model} tp{a.tp} quant={a.quant} kv={a.kv_dtype} spec={a.spec} mode={a.mode}", flush=True)
     {"fixed": run_fixed, "real": run_real, "natural": run_natural}[a.mode](llm, a, rec)
     Path(a.out).write_text(json.dumps(rec, indent=1))
 

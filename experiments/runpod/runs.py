@@ -48,6 +48,10 @@ class Run:
     gpu: str = "H100"
     env: dict = field(default_factory=dict)   # extra env vars for the launch (e.g. NCCL_IB_DISABLE)
     gen_precision: Optional[str] = None       # vLLM rollout precision ("fp8"); None = recipe (bf16)
+    kv_dtype: Optional[str] = None            # vLLM KV cache dtype ("fp8"); None = recipe ("auto" = model dtype)
+    train_precision: Optional[str] = None     # "fp8" = Megatron FP8 training (e4m3, blockwise, as NeMo's H100 FP8 recipe)
+    extra: list = field(default_factory=list)  # raw NeMo overrides appended as given
+    sync: bool = False            # non-colocated but synchronous GRPO (generate, then train); async otherwise
     max_min: Optional[int] = None             # hard time limit (min): the run is stopped and its data kept
     predict: bool = True          # False for smoke tests (no ModelSpec / colocated)
     published: Optional[dict] = None
@@ -61,6 +65,10 @@ class Run:
     def train_gpus(self) -> int:
         return self.gpus if self.colocated else self.gpus - self.gen_gpus
 
+
+Q_OFFLOAD = ["policy.megatron_cfg.optimizer.optimizer_cpu_offload=true",
+             "policy.megatron_cfg.optimizer.optimizer_offload_fraction=0.3",
+             "policy.megatron_cfg.optimizer.overlap_cpu_optimizer_d2h_h2d=true"]
 
 R = [
     # --- E0: smoke (1-2 GPUs). Debug the stack here, never on 8+ GPUs. -------------------------------------
@@ -148,6 +156,28 @@ R = [
     Run("kb1-fp8", "K", "Qwen/Qwen3-4B", DENSE_ASYNC, gpn=2, gen_gpus=1, gen_tp=1, train_tp=1, train_pp=1,
         act_ckpt=True, logprob_mb=1, env=LOWMEM, prompts=16, gens=16, train_gbs=256, max_age=1, max_min=60,
         gen_precision="fp8", note="kb1 with FP8 rollout (KV-read-bound regime)"),
+    # --- Q: full quantisation (FP8 rollout weights, FP8 KV cache, FP8 trainer). ----------------------------------
+    # Memory: bf16 weights + fp32 master weights + Adam moments + grads put the whole 4B trainer at ~64 GB static
+    # (kb1 peaked at 68 GB); FP8 training adds FP8 weight copies and ran out of memory at the first optimizer step.
+    # Every Q run (bf16 included, so the comparisons stay like for like) offloads 30% of the optimizer state to the
+    # CPU (~14 GB); qb-bf16 vs kb1 measures what the offload itself costs.
+    # kb1's setup (256 rollouts/step, 4k cap, 1 gen : 1 train GPU), where both stages are substantial, so each
+    # factor shows in its own stage's timing whichever stage binds. FP8 training is NeMo's H100 recipe
+    # (grpo-deepseek-v3-64n8g-fp8-async-1off.yaml): e4m3, blockwise scaling, bf16 master weights, FP32 block scales.
+    # NeMo-RL v0.8.0 refuses an FP8 KV cache with async rollouts ("Async rollouts is not supported with kv cache
+    # fp8 enabled"), so: qb-* = async, weights x trainer; qs-* = synchronous (generate, then train; no overlap),
+    # where the FP8 KV cache is allowed: bf16 vs weights+trainer vs all three. The KV factor on its own, and with FP8
+    # weights, is also measured in vLLM directly (latency_sweep.sh natural:4096 configs, the same batch shape).
+    *[Run(f"q{mode}-{tag}", "Q", "Qwen/Qwen3-4B", DENSE_ASYNC, gpn=2, gen_gpus=1, gen_tp=1, train_tp=1, train_pp=1,
+          act_ckpt=True, logprob_mb=1, env={**LOWMEM, **({"NVTE_FP8_BLOCK_SCALING_FP32_SCALES": "1"} if t8 else {})},
+          prompts=16, gens=16, train_gbs=256, max_age=1, sync=mode == "s", steps=12 if mode == "b" else 8,
+          max_min=60, gen_precision="fp8" if w8 else None, kv_dtype="fp8" if kv8 else None,
+          train_precision="fp8" if t8 else None,
+          extra=Q_OFFLOAD + (["++policy.megatron_cfg.env_vars={NVTE_FP8_BLOCK_SCALING_FP32_SCALES:'1'}"] if t8 else []),
+          note=f"full quantisation, {'async' if mode == 'b' else 'sync'}: {tag}")
+      for mode, tag, w8, kv8, t8 in (("b", "bf16", 0, 0, 0), ("b", "w8", 1, 0, 0), ("b", "t8", 0, 0, 1),
+                                     ("b", "w8t8", 1, 0, 1),
+                                     ("s", "bf16", 0, 0, 0), ("s", "w8t8", 1, 0, 1), ("s", "all8", 1, 1, 1))],
     Run("ks1-r", "K", "Qwen/Qwen3-4B", DENSE_ASYNC, gpn=2, gen_gpus=1, gen_tp=1, train_tp=1, train_pp=1,
         act_ckpt=True, logprob_mb=1, env=LOWMEM, prompts=1, gens=8, train_gbs=8, max_age=1, steps=30, max_min=45,
         note="ks1 repeated last in the queue: run-to-run noise for the K comparisons"),

@@ -38,6 +38,11 @@ KNOBS = {
     "gen_nodes":   "policy.generation.colocated.resources.num_nodes",
     "gen_tp":      "policy.generation.vllm_cfg.tensor_parallel_size",
     "gen_prec":    "policy.generation.vllm_cfg.precision",
+    "gen_kv":      "policy.generation.vllm_cfg.kv_cache_dtype",
+    "train_fp8":   "policy.megatron_cfg.fp8_cfg.enabled",
+    "train_fp8_fmt":    "policy.megatron_cfg.fp8_cfg.fp8",
+    "train_fp8_recipe": "policy.megatron_cfg.fp8_cfg.fp8_recipe",
+    "train_fp8_param":  "policy.megatron_cfg.fp8_cfg.fp8_param",
     "async":       "grpo.async_grpo.enabled",
     "max_age":     "grpo.async_grpo.max_trajectory_age_steps",
     "in_flight":   "grpo.async_grpo.in_flight_weight_updates",
@@ -132,7 +137,10 @@ def overrides(run: runs.Run, log_dir: str) -> list[str]:
             "gen_tp": run.gen_tp, "gen_prec": run.gen_precision, "train_tp": run.train_tp, "train_pp": run.train_pp, "train_ep": run.train_ep,
             "act_ckpt": run.act_ckpt, "train_mb": run.train_mb, "logprob_mb": run.logprob_mb,
             # Megatron refuses sequence parallelism without tensor parallelism (the dense recipe turns it on)
-            "seq_par": None if run.train_tp is None else run.train_tp > 1}
+            "seq_par": None if run.train_tp is None else run.train_tp > 1,
+            "gen_kv": run.kv_dtype}
+    if run.train_precision == "fp8":     # NeMo's H100 FP8 training recipe (DeepSeek-V3 FP8 async)
+        want.update(train_fp8=True, train_fp8_fmt="e4m3", train_fp8_recipe="blockwise", train_fp8_param=False)
     # The quickstart config trains with the Automodel (DTensor) backend, not Megatron: route checkpointing there
     if flat.get("policy.automodel_cfg.enabled") and want["act_ckpt"] is not None:
         want["act_ckpt_am"] = want.pop("act_ckpt")
@@ -142,8 +150,11 @@ def overrides(run: runs.Run, log_dir: str) -> list[str]:
         want["colocated"] = True
     else:
         # Async GRPO as the NeMo async recipes run it (they set these; the quickstart config used by e0b doesn't)
-        want.update(colocated=False, **{"async": True}, max_age=run.max_age, in_flight=True, async_eng=True,
-                    is_corr=True)
+        if run.sync:   # separate generation GPUs, but generate-then-train (needed for NeMo's FP8 KV cache)
+            want.update(colocated=False, **{"async": False}, in_flight=False, async_eng=False, is_corr=True)
+        else:
+            want.update(colocated=False, **{"async": True}, max_age=run.max_age, in_flight=True, async_eng=True,
+                        is_corr=True)
         # Generation GPUs: whole nodes when they span nodes, else a slice of the one node
         if run.gen_gpus >= run.gpn:
             assert run.gen_gpus % run.gpn == 0, "multi-node generation must be whole nodes"
@@ -162,6 +173,7 @@ def overrides(run: runs.Run, log_dir: str) -> list[str]:
     # separated from the FP8 decode speed-up when comparing with the bf16 twin.
     if run.gen_precision == "fp8" and flat.get("policy.generation.refit_transport") == "nccl_reshard":
         out.append("policy.generation.refit_transport=null")
+    out += list(run.extra)
     return out
 
 

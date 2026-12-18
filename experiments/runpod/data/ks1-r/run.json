@@ -1,0 +1,33 @@
+{
+ "id": "ks1-r",
+ "phase": "K",
+ "model": "Qwen/Qwen3-4B",
+ "recipe": "grpo-qwen3-32b-8n8g-async-1off.yaml",
+ "nodes": 1,
+ "gpn": 2,
+ "colocated": false,
+ "gen_gpus": 1,
+ "gen_tp": 1,
+ "train_tp": 1,
+ "train_pp": 1,
+ "train_ep": null,
+ "act_ckpt": true,
+ "train_mb": null,
+ "logprob_mb": 1,
+ "prompts": 1,
+ "gens": 8,
+ "train_gbs": 8,
+ "max_seq": 4096,
+ "max_age": 1,
+ "steps": 30,
+ "er_guess": 3200,
+ "gpu": "H100",
+ "env": {
+  "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+ },
+ "gen_precision": null,
+ "max_min": 45,
+ "predict": true,
+ "published": null,
+ "note": "ks1 repeated last in the queue: run-to-run noise for the K comparisons"
+}

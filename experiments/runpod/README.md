@@ -376,6 +376,53 @@ Random weights, no download.
 
 ---
 
+## 3e. Session Q: full quantisation (2x H100 SXM, ~4.5 h unattended)
+
+What the paper's FP8 lever assumes, measured in the loop: FP8 rollout weights, FP8 KV cache and FP8 training
+(`runs.py` phase Q, `kb1`'s setup: Qwen3-4B, 256 rollouts/step, 4k cap, 1 gen : 1 train GPU). FP8 training is
+NeMo's H100 recipe (e4m3, blockwise scaling, bf16 master weights). NeMo-RL v0.8.0 refuses an FP8 KV cache with
+async rollouts, so `qb-*` (async: bf16, weights, trainer, both) leave the KV cache in bf16, and `qs-*`
+(synchronous, generate then train: bf16, weights + trainer, all three) carry the KV factor. The model predicts
+207 -> 102 s for `qs-bf16` -> `qs-all8` (generation 2.07x, training 2x). Each factor shows in its own stage's
+timing. The KV factor alone and with FP8 weights is also measured in vLLM directly at the same batch shape
+(`natural:4096` configs in `latency_sweep.sh`). After the RL runs, two 1-GPU jobs run side by side: FP8 training vs layer width
+(`fp8_width.sh`: 4B to a 405B TP8 rank, and the DeepSeek-V3 / Qwen3-30B-A3B MoE slices) on GPU 0, and the
+natural-length KV rerun on GPU 1. Predictions are pre-registered (`predictions/q*.json`).
+
+1. Deploy 2x H100 SXM, `nemo-rl` template, on the session K volume (Qwen3-4B and 8B already cached).
+2. **Laptop:** upload `pod/` and `runs.py` (the session A upload line).
+3. **Pod:** strip line endings and bootstrap:
+   ```bash
+   sed -i 's/\r$//' /workspace/runpod/*.py /workspace/runpod/pod/*.sh /workspace/runpod/pod/*.py && bash /workspace/runpod/pod/bootstrap.sh && source /workspace/runpod.env
+   ```
+4. **Smoke tests (~25 min).** None of these paths has run before.
+   - All three FP8 paths in one run; wait for 2 `Step` timing blocks (each ~1-2 min after start-up):
+     ```bash
+     RUN_TIMEOUT_MIN=15 bash /workspace/runpod/pod/run_rl.sh qs-all8
+     ```
+     If it fails, run `qb-t8` (FP8 trainer, async) the same way to see whether the trainer or the KV cache breaks.
+   - FP8 layer benchmark at 405B width (~2 min); prints a speed-up, and no "WARNING ... no FP8-named kernels":
+     ```bash
+     export NVTE_FP8_BLOCK_SCALING_FP32_SCALES=1; OUT=/workspace/runs/fp8_width GRID="l405tp8/dense:1 l405tp8/dense:1:4096:0:none:blockwise" bash /workspace/runpod/pod/moe_bench.sh
+     ```
+   - Natural-length fix (~3 min):
+     ```bash
+     P=$(dirname $VLLM_BIN)/python; CUDA_VISIBLE_DEVICES=0 $P /workspace/runpod/pod/latency.py --model Qwen/Qwen3-4B --mode natural --cap 2048 --gens 2 --out /tmp/n.json
+     ```
+5. **Pod:** the queue in tmux; it stops the pod at the end:
+   ```bash
+   bash /workspace/runpod/pod/night_q.sh
+   ```
+6. **Laptop:** download as in session B, then:
+   ```powershell
+   foreach ($r in "qb-bf16","qb-w8","qb-t8","qb-w8t8","qs-bf16","qs-w8t8","qs-all8") { python experiments/runpod/analyse.py compare $r }
+   ```
+   ```powershell
+   python experiments/runpod/analyse.py fp8width; python experiments/runpod/analyse.py latency
+   ```
+
+---
+
 ## 4. Session C: 4-node cluster (32× H100, unattended, ~4 h; actual ~6.3 h incl. setup, ~$970)
 
 Runs unattended and terminates itself. Instant Clusters can't be stopped, only terminated, and termination deletes

@@ -74,8 +74,8 @@ def _nemo():
 
 @register("validation_nemo", "1")
 def validation_nemo(opts):
-    """NeMo-RL v0.8.0 GRPO performance tables, off-policy rows, scored with the MoE expert-touch decode read
-    (validation/extended/nemo_rl.py; no length tail)."""
+    """NeMo-RL v0.8.0 GRPO performance tables, off-policy rows, excluding the stale H100 FP8 DeepSeek-V3 row
+    (validation/extended/nemo_rl.py)."""
     nemo_rl, rows = _nemo()
     err = lambda t, pub: (t - pub) / pub * 100
     data = pd.DataFrame([dict(anchor=nemo_rl.label(d["row"]) + (" (MoE)" if d["moe"] else ""),
@@ -84,5 +84,5 @@ def validation_nemo(opts):
     return Fig("1d", "NeMo-RL v0.8 benchmark rows: prediction error with 90% Monte-Carlo interval", "hbars",
                _cat(data, "anchor"), x="anchor", fmt="pct", xlabel="error vs published step time",
                caption="Off-policy GRPO rows of NVIDIA's published NeMo-RL performance tables (configurations from "
-                       "the release's recipe files). MoE rows include the expert-touch decode read. The H100 FP8 DeepSeek-V3 row is omitted: it got slower in "
+                       "the release's recipe files). The H100 FP8 DeepSeek-V3 row is omitted: it got slower in "
                        "v0.8 while every other row got faster.")

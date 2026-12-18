@@ -27,6 +27,8 @@ fi
 recipe=$(uv run python "$HERE/nemo_cfg.py" path --run "$id")
 cp "$recipe" "$dir/recipe.yaml"
 mapfile -t OVR < "$dir/overrides.txt"
+# EXTRA_OVR="key=value key2=value2": extra NeMo overrides for this launch (on-pod fixes without a re-upload)
+if [ -n "${EXTRA_OVR:-}" ]; then read -ra _X <<< "$EXTRA_OVR"; OVR+=("${_X[@]}"); printf '%s\n' "${_X[@]}" >> "$dir/overrides.txt"; fi
 
 # 2. Environment record
 {

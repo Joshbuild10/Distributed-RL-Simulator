@@ -37,7 +37,14 @@ PEAK = 989.4e12                       # H100 SXM dense bf16
 #         projection FLOPs, counted as run); the question here is the MoE overhead, not attention.
 ARCHS = {"q30":  dict(H=2048, NQ=32, NKV=4, HD=128, E=128, TOPK=8, FFN_E=768, SHARED=0),
          "q235": dict(H=4096, NQ=64, NKV=4, HD=128, E=128, TOPK=8, FFN_E=1536, SHARED=0),
-         "dsv3": dict(H=7168, NQ=128, NKV=8, HD=128, E=256, TOPK=8, FFN_E=2048, SHARED=2048)}
+         "dsv3": dict(H=7168, NQ=128, NKV=8, HD=128, E=256, TOPK=8, FFN_E=2048, SHARED=2048),
+         # Dense layers (--mode dense only; MLP width = FFN_E), for FP8 training speed-up vs width:
+         #   q4b: Qwen3-4B (the session K/Q RL model); q32b: Qwen3-32B; l70b: Llama 3.1 70B;
+         #   l405tp8: one tensor-parallel-8 rank of Llama 3.1 405B (128/8 q heads, 8/8 kv heads, MLP 53248/8)
+         "q4b":     dict(H=2560, NQ=32, NKV=8, HD=128, E=0, TOPK=1, FFN_E=9728, SHARED=0),
+         "q32b":    dict(H=5120, NQ=64, NKV=8, HD=128, E=0, TOPK=1, FFN_E=25600, SHARED=0),
+         "l70b":    dict(H=8192, NQ=64, NKV=8, HD=128, E=0, TOPK=1, FFN_E=28672, SHARED=0),
+         "l405tp8": dict(H=16384, NQ=16, NKV=1, HD=128, E=0, TOPK=1, FFN_E=6656, SHARED=0)}
 H, NQ, NKV, HD, E, TOPK, FFN_E, SHARED = 2048, 32, 4, 128, 128, 8, 768, 0     # Qwen3-30B-A3B
 
 
@@ -96,6 +103,8 @@ def build(a):
         if a.capacity > 0:   # fixed-capacity experts, padded: shapes known on the host, so no device-to-host sync
             kw.update(moe_expert_capacity_factor=a.capacity, moe_pad_expert_input_to_capacity=True,
                       moe_token_drop_policy="probs")
+    if a.fp8 != "none":      # Transformer Engine FP8 GEMMs; Megatron enters the FP8 context per layer
+        kw.update(fp8="e4m3", fp8_recipe=a.fp8, fp8_param=False)
     names = {f.name for f in dataclasses.fields(TransformerConfig)}
     dropped = sorted(k for k in kw if k not in names)
     if dropped:
@@ -194,7 +203,8 @@ def kernel_classes(fn, iters):
         cats[cat] += ms
         top[ev.key[:90]] += ms
     busy = sum(cats.values())
-    return dict(wall_ms=wall, gpu_busy_ms=busy, gpu_busy_frac=busy / wall if wall else None,
+    fp8_ms = sum(v for k, v in top.items() if re.search(r"e4m3|e5m2|fp8|f8f8|float8|_f8_|qqtst|blk128|vec128|block_scaled|blockwise|qdq|quant|amax|cast_transpose", k, re.I))
+    return dict(wall_ms=wall, gpu_busy_ms=busy, gpu_busy_frac=busy / wall if wall else None, fp8_kernel_ms=fp8_ms,
                 classes=dict(sorted(cats.items(), key=lambda kv: -kv[1])),
                 top_kernels=dict(sorted(top.items(), key=lambda kv: -kv[1])[:15]))
 
@@ -358,12 +368,15 @@ def main():
     ap.add_argument("--lb", default="aux_loss")              # router load balancing (aux_loss | none)
     ap.add_argument("--permute-fusion", type=int, default=1)
     ap.add_argument("--capacity", type=float, default=0.0)  # >0: expert capacity factor + padding (sync-free)
-    ap.add_argument("--graph", choices=["none", "fwd", "train"], default="none")   # also time the pass as a CUDA graph
+    ap.add_argument("--graph", choices=["none", "fwd", "train"], default="none")
+    ap.add_argument("--fp8", choices=["none", "blockwise", "tensorwise", "delayed"], default="none")  # FP8 training recipe   # also time the pass as a CUDA graph
     ap.add_argument("--iters", type=int, default=10)
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     set_arch(a.arch)
+    if a.mode.startswith("moe") and E == 0:
+        ap.error(f"--arch {a.arch} is dense: use --mode dense")
     init(graph=a.graph != "none")
     torch.manual_seed(0)
     block, emb, cfg = build(a)
@@ -393,7 +406,8 @@ def main():
 
     print(f"== {a.arch} {a.mode}: {a.layers} layers, {a.batch} x {a.seq} = {T} tokens per micro-batch"
           + (f", {T * TOPK // n_exp(a)} tokens per expert" if a.mode.startswith("moe") else "")
-          + (f", capacity factor {a.capacity} (padded, sync-free)" if a.capacity > 0 else ""), flush=True)
+          + (f", capacity factor {a.capacity} (padded, sync-free)" if a.capacity > 0 else "")
+          + (f", FP8 {a.fp8}" if a.fp8 != "none" else ""), flush=True)
     t_f = timed(fwd, a.iters, a.warmup)
     t_t = timed(train, a.iters, a.warmup)
     fl = flops_per_token_layer(a)
@@ -429,6 +443,9 @@ def main():
               f".item/nonzero-type ops); {hp['n_launches']:.0f} launches ({hp['launches_per_layer']:.0f}/layer, "
               f"{hp['launch_api_ms']:.1f} ms in launch calls)", flush=True)
     mem = memory_profile(train, block, T, a.layers)
+    if a.fp8 != "none":   # FP8 kernel names vary by library: judge by the MLP efficiency (> 1 of bf16 peak = FP8 GEMMs)
+        print(f"  FP8 check: dense MLP at {mlp_eff:.2f} of bf16 peak (above 1 only with FP8 GEMMs); "
+              f"FP8/quantisation-named kernels {kc_t['fp8_kernel_ms']:.1f} ms of fwd+bwd", flush=True)
     print(f"  memory: weights {mem['weights_gb']:.2f} GB, fwd+bwd peak {mem['peak_gb']:.2f} GB, activations "
           f"{mem['act_bytes_per_token_layer'] / 1e3:.1f} kB per token per layer", flush=True)
     res = dict(args=vars(a), tokens=T, tokens_per_expert=T * TOPK // n_exp(a) if a.mode.startswith("moe") else None,

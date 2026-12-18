@@ -33,7 +33,7 @@ if [ -z "${CUDA_HOME:-}" ]; then
 fi
 echo "python: $PY" | tee "$out/versions.txt"
 "$PY" -c "import torch, megatron.core as m, transformer_engine as te; print('torch', torch.__version__, '| mcore', getattr(m, '__version__', '?'), '| te', te.__version__)" | tee -a "$out/versions.txt"
-# GRID entries: [arch/]mode:batch[:seq[:capacity[:graph]]], graph = fwd | train (CUDA-graph replay of that pass). Batch scaling, the token-count floor (seq 512-4096 at batch 1) and the
+# GRID entries: [arch/]mode:batch[:seq[:capacity[:graph[:fp8]]]], fp8 = blockwise | tensorwise | delayed; graph = fwd | train (CUDA-graph replay of that pass). Batch scaling, the token-count floor (seq 512-4096 at batch 1) and the
 # sync-free variant (capacity factor 1.0, padded). FORCE=1 reruns finished configs.
 GRID=${GRID:-"moe16:1 dense:1 moe16:4 dense:4 moe:1 moe:4 moe:8 dense:8 \
 moe16:1:512 moe16:1:1024 moe16:1:2048 dense:1:512 dense:1:1024 dense:1:2048 \
@@ -43,11 +43,11 @@ moe16:4:4096:1.0:fwd moe16:4:4096:1.0:train"}
 for g in $GRID; do
   arch=q30; pre=""
   if [[ "$g" == */* ]]; then arch=${g%%/*}; g=${g#*/}; pre="${arch}_"; fi    # arch/mode:... (moe_width.sh)
-  IFS=: read -r mode b seq cap graph <<< "$g"
-  seq=${seq:-4096}; cap=${cap:-0}; graph=${graph:-none}
-  tag=${pre}${mode}_b${b}; [ "$seq" != 4096 ] && tag+="_s$seq"; [ "$cap" != 0 ] && tag+="_cap$cap"; [ "$graph" != none ] && tag+="_g$graph"
+  IFS=: read -r mode b seq cap graph fp8 <<< "$g"
+  seq=${seq:-4096}; cap=${cap:-0}; graph=${graph:-none}; fp8=${fp8:-none}
+  tag=${pre}${mode}_b${b}; [ "$seq" != 4096 ] && tag+="_s$seq"; [ "$cap" != 0 ] && tag+="_cap$cap"; [ "$graph" != none ] && tag+="_g$graph"; [ "$fp8" != none ] && tag+="_fp8$fp8"
   [ -f "$out/$tag.json" ] && [ "${FORCE:-0}" != 1 ] && { echo "skip $tag"; continue; }
   CUDA_VISIBLE_DEVICES=${GPU:-0} timeout 20m "$PY" "$RUNPOD_DIR/pod/moe_layer_bench.py" --arch "$arch" --mode "$mode" --batch "$b" \
-    --seq "$seq" --capacity "$cap" --graph "$graph" --out "$out/$tag.json" ${EXTRA:-} < /dev/null > "$out/$tag.log" 2>&1
+    --seq "$seq" --capacity "$cap" --graph "$graph" --fp8 "$fp8" --out "$out/$tag.json" ${EXTRA:-} < /dev/null > "$out/$tag.log" 2>&1
   if [ -f "$out/$tag.json" ]; then grep -E "^(==|  )" "$out/$tag.log"; else echo "== $tag FAILED: tail $out/$tag.log"; tail -5 "$out/$tag.log"; fi
 done

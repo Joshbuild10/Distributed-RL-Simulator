@@ -1,0 +1,23 @@
+{
+ "files": 40,
+ "samples": 320,
+ "skipped": 0,
+ "methods": [
+  [
+   "sum(token_loss_mask)",
+   "input_lengths - generated"
+  ]
+ ],
+ "keys": [
+  "advantages",
+  "content",
+  "generation_logprobs",
+  "idx",
+  "input_lengths",
+  "prev_logprobs",
+  "rewards",
+  "sample_loss_mask",
+  "token_ids",
+  "token_loss_mask"
+ ]
+}

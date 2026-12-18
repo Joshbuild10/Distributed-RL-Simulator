@@ -1,0 +1,123 @@
+{
+ "id": "qs-all8",
+ "code_hash": "7183dfacb49b90b7",
+ "date": "2026-12-17T13:32:22",
+ "run": {
+  "id": "qs-all8",
+  "phase": "Q",
+  "model": "Qwen/Qwen3-4B",
+  "recipe": "grpo-qwen3-32b-8n8g-async-1off.yaml",
+  "nodes": 1,
+  "gpn": 2,
+  "colocated": false,
+  "gen_gpus": 1,
+  "gen_tp": 1,
+  "train_tp": 1,
+  "train_pp": 1,
+  "train_ep": null,
+  "act_ckpt": true,
+  "train_mb": null,
+  "logprob_mb": 1,
+  "prompts": 16,
+  "gens": 16,
+  "train_gbs": 256,
+  "max_seq": 4096,
+  "max_age": 1,
+  "steps": 8,
+  "er_guess": 3200,
+  "gpu": "H100",
+  "env": {
+   "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+   "NVTE_FP8_BLOCK_SCALING_FP32_SCALES": "1"
+  },
+  "gen_precision": "fp8",
+  "kv_dtype": "fp8",
+  "train_precision": "fp8",
+  "extra": [
+   "policy.megatron_cfg.optimizer.optimizer_cpu_offload=true",
+   "policy.megatron_cfg.optimizer.optimizer_offload_fraction=0.3",
+   "policy.megatron_cfg.optimizer.overlap_cpu_optimizer_d2h_h2d=true",
+   "++policy.megatron_cfg.env_vars={NVTE_FP8_BLOCK_SCALING_FP32_SCALES:'1'}"
+  ],
+  "sync": true,
+  "max_min": 60,
+  "predict": true,
+  "published": null,
+  "note": "full quantisation, sync: all8"
+ },
+ "cv": 0.35,
+ "er_grid": [
+  500,
+  604,
+  729,
+  880,
+  1063,
+  1284,
+  1550,
+  1872,
+  2261,
+  2730,
+  3297,
+  3981
+ ],
+ "curves": {
+  "fix": {
+   "t_step": [
+    10.318244749567567,
+    12.451447703880257,
+    15.141302241699423,
+    18.57396076328951,
+    23.00291866663716,
+    28.744271605567445,
+    36.22447611401234,
+    46.11226560886938,
+    59.27400064972994,
+    76.91250717164186,
+    100.82043663240992,
+    133.42552276679712
+   ],
+   "rollout": [
+    2.939529801215697,
+    3.7884248295983256,
+    4.919309827728917,
+    6.446413437072319,
+    8.533256148975394,
+    11.398336719823748,
+    15.347225929583628,
+    20.858865856524012,
+    28.585763323727726,
+    39.45622027410819,
+    54.867290570266384,
+    76.76393323143142
+   ],
+   "update": [
+    7.358664948351871,
+    8.642972874281933,
+    10.201942413970507,
+    12.107497326217189,
+    14.449612517661768,
+    17.325884885743694,
+    20.857200184428716,
+    25.23334975234537,
+    30.66818732600222,
+    37.43623689753367,
+    45.93309606214355,
+    56.6415395353657
+   ],
+   "broadcast": [
+    0.02005,
+    0.02005,
+    0.02005,
+    0.02005,
+    0.02005,
+    0.02005,
+    0.02005,
+    0.02005,
+    0.02005,
+    0.02005,
+    0.02005,
+    0.02005
+   ]
+  }
+ }
+}

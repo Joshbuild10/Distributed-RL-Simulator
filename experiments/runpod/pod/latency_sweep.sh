@@ -22,7 +22,7 @@ MODES=${MODES:-"fixed real natural"}
 out=/workspace/runs/decode_latency; mkdir -p "$out"
 E8=RedHatAI/Qwen3-8B-speculator.eagle3
 E32=RedHatAI/Qwen3-32B-speculator.eagle3
-# model tp quant(-=bf16) mode spec(-=none). natural:<cap> = 32 prompts x NAT_GENS samples (default 8: 256
+# model tp quant(-=bf16; fp8 = weights, kv8 = KV cache, fp8kv8 = both) mode spec(-=none). natural:<cap> = 32 prompts x NAT_GENS samples (default 8: 256
 # sequences, ~20-60 min each at 16-32k; 32 would take hours and hit the timeout with nothing saved), lengths up
 # to the cap. The 72B is skipped unless WITH_72B=1 (vLLM would otherwise download 145 GB on demand).
 CONFIGS="
@@ -42,6 +42,12 @@ Qwen/Qwen3-32B 2 -   real  eagle3:$E32
 Qwen/Qwen3-4B  1 -   natural:16384 -
 Qwen/Qwen3-8B  1 -   natural:16384 -
 Qwen/Qwen3-4B  1 -   natural:32768 -
+Qwen/Qwen3-4B  1 -      natural:4096 -
+Qwen/Qwen3-4B  1 fp8    natural:4096 -
+Qwen/Qwen3-4B  1 kv8    natural:4096 -
+Qwen/Qwen3-4B  1 fp8kv8 natural:4096 -
+Qwen/Qwen3-4B  1 kv8    natural:16384 -
+Qwen/Qwen3-4B  1 fp8kv8 natural:16384 -
 Qwen/Qwen3-8B  1 -   natural:32768 -
 Qwen/Qwen3-8B  4 -   fixed -
 Qwen/Qwen3-32B 4 -   fixed -
@@ -67,7 +73,7 @@ echo "$CONFIGS" | while read -r m tp q mode spec; do
   [ -f "$out/$tag.json" ] && { echo "skip $tag"; continue; }
   gpus=$(echo "$GPUS" | cut -d, -f1-"$tp")
   args=(--model "$m" --tp "$tp" --mode "$mode" --out "$out/$tag.json")
-  [ "$q" != - ] && args+=(--quant "$q")
+  case "$q" in fp8) args+=(--quant fp8) ;; kv8) args+=(--kv-dtype fp8) ;; fp8kv8) args+=(--quant fp8 --kv-dtype fp8) ;; esac
   [ "$spec" != - ] && args+=(--spec "$spec")
   [ "$mode" = real ] && args+=(--batches 1,8)
   lim=${CFG_TIMEOUT_MIN:-60}

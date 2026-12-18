@@ -7,7 +7,8 @@ command reads when runs/ is absent (e.g. a fresh clone).
     python experiments/runpod/analyse.py predict [ids] [--force]  # pre-register (writes predictions/<id>.json)
     python experiments/runpod/analyse.py compare <id>             # measured vs predicted, per stage
     python experiments/runpod/analyse.py decode                   # E1a vLLM sweep vs the decode roofline
-    python experiments/runpod/analyse.py latency                  # small-batch ms/token + speculative decoding
+    python experiments/runpod/analyse.py latency                  # small-batch ms/token + fit, speculative decoding
+    python experiments/runpod/analyse.py ceiling                  # the paper's k=1 ceiling at the measured efficiencies
     python experiments/runpod/analyse.py split                    # measured step vs gen:train split, vs the solver
     python experiments/runpod/analyse.py summary                  # every compared run in one table
     python experiments/runpod/analyse.py stages                   # every stage of every run, measured vs model
@@ -145,9 +146,13 @@ def scenario(run: runs.Run, er: float, cv: float = CV, mfu_train=MFU_TRAIN, mfu_
         name=f"runpod {run.id}", model=SPECS[run.model],
         rl=RLSpec(P, G, pl, er, cv, max_seq - pl, oversample_override=1.0),
         algo=AlgoSpec(recomp_act=ckpt, recomp_old=1, opt_steps=max(1, P * G // gbs), seqs_per_micro_per_gpu=1.0,
-                      k_broadcast=1, k_rollout=max(1, run.max_age),
+                      k_broadcast=0 if getattr(run, "sync", False) else 1,
+                      k_rollout=1 if getattr(run, "sync", False) else max(1, run.max_age),
                       # FP8 rollout: 1-byte weights, 2x tensor throughput (as validation/extended/nemo_rl.py maps it)
-                      **(dict(b_weights_inf=1.0, tput_mult_inf=2.0) if getattr(run, "gen_precision", None) == "fp8" else {})),
+                      **(dict(b_weights_inf=1.0, tput_mult_inf=2.0) if getattr(run, "gen_precision", None) == "fp8" else {}),
+                      # FP8 KV cache: 1-byte KV; FP8 training: 2x trainer throughput (the paper's assumptions)
+                      **(dict(b_kv=1.0) if getattr(run, "kv_dtype", None) == "fp8" else {}),
+                      **(dict(tput_mult_train=2.0) if getattr(run, "train_precision", None) == "fp8" else {})),
         train_hw=HWSpec("train", n_nodes=n_tr // gpn_tr, gpus_per_node=gpn_tr, mfu=mfu_train, penalty_para=1.0,
                         n_shard=n_tr, **node_hw(run.gpu, gpn_tr)),
         inf_hw=HWSpec("inf", n_nodes=gen // tp, gpus_per_node=tp, mfu=mfu_inf, bw_eff=bw_eff,
@@ -356,6 +361,21 @@ def cmd_compare(a):
             meas[stage] = med_iqr(steady(by[t]))
     print(f"== {run.id}: {run.model}, {run.gpus}x {run.gpu}, gen {run.gen_gpus} : train {run.train_gpus}   "
           f"({len(steady(by[used['step']])) if 'step' in used else '?'} steady steps)")
+    if "step" in used:
+        xs = steady(by[used["step"]])
+        mean = st.mean(xs)
+        if abs(mean / meas["step"][0] - 1) > 0.05:
+            # Rollout-bound async runs alternate long and short steps (batches finish in pairs): the median is
+            # then not the throughput. Use the mean, which is total time / steps.
+            print(f"  !! step times alternate (median {meas['step'][0]:.1f} s, mean {mean:.1f} s): using the mean")
+            meas["step"] = (mean, meas["step"][1])
+    buf = by.get("train/buffer_size")
+    if buf and run.prompts:
+        b = steady(buf)
+        drop = (st.mean(b[:3]) - st.mean(b[-3:])) / run.prompts if len(b) >= 6 else 0.0
+        if drop >= 0.75:
+            print(f"  !! rollout buffer drained by ~{drop:.1f} batches over the window: the trainer was fed from a "
+                  f"backlog, so the step time understates the sustained (generator) rate")
     print("tags used:", ", ".join(f"{k}={v}" for k, v in used.items()))
     missing = [k for k in ("step", "generation", "train", "er") if k not in used]
     if missing:
@@ -509,6 +529,86 @@ def model_tpot(hf, tp, b, input_len, L1, L2, quant=None):
     return (t[1] - t[0]) / (L2 - L1)
 
 
+PAPER_MODEL_TPOT_MS = 17.8   # the runtime model's 405B TP16 bf16 time per token (weights / (0.85 x 3.35 TB/s))
+
+
+def fit_tpot(recs):
+    """Batch-1 decode law, fitted per precision by least squares:
+        flat:  ms/token = a x (weight GB per GPU) + c x (2 all-reduces x layers, TP > 1) + f
+        by TP: the same, with c = c0 + c1 x log2(TP)   (per-all-reduce cost rising with the TP degree)
+    then extrapolated to Llama-3.1-405B at TP16 (the paper's 16-GPU inference node), at 1x / 2x / 3x the fitted
+    all-reduce cost (TP16 spans two servers; the cross-node cost is not measured)."""
+    import numpy as np
+    pts = []
+    for r in recs:
+        if r["mode"] != "fixed" or r["model"] not in SPECS:
+            continue
+        for x in r["fixed"]:
+            if x["batch"] == 1:
+                s = SPECS[r["model"]]
+                byt = 1 if r["quant"] == "fp8" else 2
+                pts.append((r["quant"] or "bf16", s.p_total * byt / r["tp"] / 1e9, s.n_layers, r["tp"],
+                            x["tpot_s"] * 1e3, f"{r['model'].split('/')[-1]} TP{r['tp']}"))
+    if not pts:
+        return
+    p405, l405 = 405.9e9, 126          # Llama-3.1-405B
+    print("\nbatch-1 decode fit (bf16 and FP8 fitted separately): ms/token = a x GB/GPU + c x 2L x [TP>1] + fixed")
+    for q in ("bf16", "fp8"):
+        P = [p for p in pts if p[0] == q]
+        if len(P) < 5:
+            continue
+        y = np.array([p[4] for p in P])
+        Xa = np.array([[p[1], 2 * p[2] * (p[3] > 1), 1] for p in P])
+        Xb = np.array([[p[1], 2 * p[2] * (p[3] > 1), 2 * p[2] * math.log2(p[3]), 1] for p in P])
+        ca, *_ = np.linalg.lstsq(Xa, y, rcond=None)
+        cb, *_ = np.linalg.lstsq(Xb, y, rcond=None)
+        ea, eb = y / (Xa @ ca), y / (Xb @ cb)
+        ar = {tp: (cb[1] + cb[2] * math.log2(tp)) * 1e3 for tp in (2, 4, 8, 16)}
+        print(f"  {q} ({len(P)} points)")
+        print(f"    flat:  {ca[0]:.3f} ms/GB ({1 / ca[0] / 3.35:.2f} of peak bw), {ca[1] * 1e3:.1f} us per all-reduce, "
+              f"{ca[2]:.2f} ms fixed; meas/fit {ea.min():.2f}-{ea.max():.2f}")
+        print(f"    by TP: {cb[0]:.3f} ms/GB ({1 / cb[0] / 3.35:.2f} of peak bw), us per all-reduce "
+              + " / ".join(f"TP{t} {v:.1f}" for t, v in ar.items()) + f" (TP16 extrapolated), {cb[3]:.2f} ms fixed; "
+              f"meas/fit {eb.min():.2f}-{eb.max():.2f}")
+        gb = p405 * (1 if q == "fp8" else 2) / 16 / 1e9
+        for name, base, arc in (("flat", ca[0] * gb + ca[2], ca[1] * 2 * l405),
+                                ("by TP", cb[0] * gb + cb[3], ar[16] / 1e3 * 2 * l405)):
+            t = [base + m * arc for m in (1, 2, 3)]
+            ref = PAPER_MODEL_TPOT_MS / (2 if q == "fp8" else 1)
+            print(f"    405B TP16 ({name}): " + " / ".join(f"{v:.1f}" for v in t)
+                  + f" ms at 1x / 2x / 3x all-reduce cost = " + " / ".join(f"{ref / v:.2f}" for v in t)
+                  + f" of the model's {ref:.1f} ms")
+
+
+def cmd_ceiling(a):
+    """The paper's k = 1 ceiling (Llama-3.1-405B, 180 d, flat 128 x 512 batch, 1 Gbps, 16x) re-solved at the
+    measured efficiencies, through the solver's own knobs: decode efficiency as `inf_bw_mult` (relative to the
+    model's bw_eff 0.85 with no TP latency), speculative decoding as a further x2 on it, WAN goodput as a
+    fraction of the link, FP8 as 1-byte weights and KV with 2x compute."""
+    from analysis.scenarios import scenario, Options
+    from feasibility.solver import max_compute_operating_point, steps_and_c_rl
+    opts = Options(batch_mode="flat")
+    cases = [("modelled (paper default)", {}),
+             ("trainer MFU 0.30 (unchanged ceiling)", dict(mfu_train=0.30)),
+             ("trainer MFU 0.20", dict(mfu_train=0.20))]
+    cases += [(f"decode x{m}", dict(inf_bw_mult=m)) for m in (0.8, 0.72, 0.6, 0.5)]
+    cases += [(f"decode x{m} + spec decode x2", dict(inf_bw_mult=2 * m)) for m in (0.72, 0.5)]
+    cases += [(f"decode x0.6 + spec x2, WAN goodput {u}", dict(inf_bw_mult=1.2, wan_mbps=1000 * u)) for u in (0.72, 0.88)]
+    fp8 = dict(b_weights_inf=1, b_kv=1, inf_flop_mult=2)
+    cases += [("FP8 as modelled", fp8)]
+    cases += [(f"FP8, decode x{m} of the FP8 model", {**fp8, "inf_bw_mult": m}) for m in (0.54, 0.41)]
+    cases += [(f"FP8, decode x{m} + spec x2", {**fp8, "inf_bw_mult": 2 * m}) for m in (0.54, 0.41)]
+    print(f"{'case':<42}{'ceiling':>10}{'step s':>8}{'rollout':>9}{'bcast':>7}{'update':>8}  binds")
+    for label, over in cases:
+        op = max_compute_operating_point(scenario(opts, "decentralised", **over))
+        _, c = steps_and_c_rl(op, 180 * 86400)
+        print(f"{label:<42}{c:>10.3g}{op['t_step']:>8.0f}{op['t_rollout']:>9.0f}{op['t_broadcast']:>7.0f}"
+              f"{op['t_update']:>8.0f}  {op['bottleneck']}")
+    print("\ndecode multipliers: x0.72-0.80 = the batch-1 fit at TP16 with intra-node all-reduce cost, x0.5-0.67 = 2-3x "
+          "that cost across nodes (`latency`); FP8 x0.41-0.54 = the FP8 fit against the model's FP8 time. Update tracks "
+          "the step because the solver sizes the trainer to the binding stage.")
+
+
 def cmd_latency(a):
     files = sorted(glob.glob(str(DATA / "decode_latency" / "*.json")))
     if not files:
@@ -533,6 +633,7 @@ def cmd_latency(a):
                   f"{m * 1e3:>9.2f}{p * 1e3:>10.2f}{m / p:>11.2f}{sc}")
     print("\nmeas/model > 1: slower than the model (it assumes bw_eff "
           f"{BW_EFF} and no TP communication). 'vs TP1' = time relative to the same model at its smallest measured TP; ideal = that TP / TP.")
+    fit_tpot(recs)
     real = [r for r in recs if r["mode"] == "real"]
     if real:
         base = {(r["model"], r["tp"], x["batch"]): x["tok_s_per_seq"] for r in real if not r["spec"] or r["spec"] == "none"
@@ -551,7 +652,7 @@ def cmd_latency(a):
     if nat:
         print("\nnatural lengths (32 math prompts x G samples, temperature 1, one batch): output tok/s, and the model "
               "at the measured E[R]/cv/prompt\nunder peak vs expected KV sizing")
-        print(f"{'model':<16}{'tp':>3}{'cap':>7}{'E[R]':>7}{'cv':>6}{'max':>7}{'cens%':>7}{'meas':>8}"
+        print(f"{'model':<16}{'prec':>8}{'tp':>3}{'cap':>7}{'E[R]':>7}{'cv':>6}{'max':>7}{'cens%':>7}{'meas':>8}"
               f"{'peak':>8}{'exp':>8}{'meas/peak':>10}{'meas/exp':>9}")
         for r in nat:
             x = r["natural"]
@@ -562,7 +663,9 @@ def cmd_latency(a):
                 sc = Scenario(name="natural", model=SPECS[r["model"]],
                               rl=RLSpec(x["prompts"], x["gens"], round(pl), er, cv, x["max_tokens"],
                                         oversample_override=1.0),
-                              algo=AlgoSpec(kv_provisioning=prov),
+                              algo=AlgoSpec(kv_provisioning=prov,
+                                            **(dict(b_weights_inf=1.0, tput_mult_inf=2.0) if r["quant"] == "fp8" else {}),
+                                            **(dict(b_kv=1.0) if r.get("kv_dtype") == "fp8" else {})),
                               train_hw=HWSpec("t", 1, gpus_per_node=8, **node_hw("H100", 8)),
                               inf_hw=HWSpec("inf", 1, gpus_per_node=r["tp"], mfu=MFU_INF, bw_eff=BW_EFF,
                                             **inf_hw_kwargs("H100", r["tp"], r.get("mem", DECODE_MEM_UTIL))),
@@ -570,7 +673,8 @@ def cmd_latency(a):
                 with patched(True):
                     pred[prov] = len(g) * er / model.rollout_terms(sc).t_rollout
             m = x["out_tok_s"]
-            print(f"{r['model'].split('/')[-1]:<16}{r['tp']:>3}{x['cap']:>7}{er:>7.0f}{cv:>6.2f}{max(g):>7}"
+            prec = ("w8" if r["quant"] == "fp8" else "") + ("kv8" if r.get("kv_dtype") == "fp8" else "") or "bf16"
+            print(f"{r['model'].split('/')[-1]:<16}{prec:>8}{r['tp']:>3}{x['cap']:>7}{er:>7.0f}{cv:>6.2f}{max(g):>7}"
                   f"{100 * x['censored']:>7.1f}{m:>8.0f}{pred['peak']:>8.0f}{pred['expected']:>8.0f}"
                   f"{m / pred['peak']:>10.2f}{m / pred['expected']:>9.2f}")
         print("\nThe model assumes every sequence runs to E[R] in waves; one batch also ends on its longest sample "
@@ -784,6 +888,41 @@ def cmd_moewidth(a):
           "errors ~1e-3 are bf16 noise; ~1 would mean the graph skipped work.")
 
 
+def cmd_fp8width(a):
+    """pod/fp8_width.sh: FP8 (Transformer Engine) vs bf16 training speed-up for dense layers of increasing width and
+    the MoE slices, forward (log-prob pass) and fwd+bwd (training). The model assumes 2x (tput_mult_train)."""
+    d = DATA / "fp8_width"
+    R = {Path(f).stem: json.loads(Path(f).read_text()) for f in glob.glob(str(d / "*.json"))}
+    if not R:
+        sys.exit(f"no results in {d}")
+    names = {"q4b": "Qwen3-4B", "q32b": "Qwen3-32B", "l70b": "Llama 3.1 70B", "l405tp8": "Llama 405B, TP8 rank",
+             "dsv3": "DeepSeek-V3 MoE slice", "q30": "Qwen3-30B-A3B MoE slice"}
+    hidden = {"q4b": 2560, "q32b": 5120, "l70b": 8192, "l405tp8": 16384, "dsv3": 7168, "q30": 2048}
+
+    def sp(base, other, f):
+        return R[base][f] / R[other][f] if base in R and other in R else None
+    fmt = lambda v: f"{v:.2f}x" if v else "   -  "  # noqa: E731
+    print("FP8 speed-up over bf16 (time ratio), forward / fwd+bwd. bf16 efficiency = fraction of bf16 peak.\n")
+    print(f"{'layers':<24}{'hidden':>7}{'bf16 eff 4k':>13}{'blockwise 4k':>16}{'tensorwise 4k':>16}"
+          f"{'blockwise 16k':>16}{'FP8 kernels':>13}")
+    for arch in ("q4b", "q32b", "l70b", "l405tp8", "dsv3", "q30"):
+        m = "dense" if arch not in ("dsv3", "q30") else "moe16"
+        b1, b4 = f"{arch}_{m}_b1", f"{arch}_{m}_b4"
+        if b1 not in R:
+            continue
+        bw, tw, bw4 = f"{b1}_fp8blockwise", f"{b1}_fp8tensorwise", f"{b4}_fp8blockwise"
+        # FP8 GEMMs are cuBLAS "qqtst" (quantised) kernels on H100; quantise / cast-transpose kernels count too.
+        # Recomputed from the top kernels (the bench's own pattern missed "qqtst" before 2026-12-17).
+        share = (sum(v for k, v in R[bw]["kernels_train"]["top_kernels"].items() if re.search(r"e4m3|e5m2|fp8|f8f8|float8|_f8_|qqtst|blk128|vec128|block_scaled|blockwise|qdq|quant|amax|cast_transpose", k, re.I))
+                 / R[bw]["kernels_train"]["gpu_busy_ms"]) if bw in R else None
+        pair = lambda x, y: f"{fmt(x)} / {fmt(y)}"  # noqa: E731
+        print(f"{names[arch]:<24}{hidden[arch]:>7}{R[b1]['mfu_fwd']:>7.2f} / {R[b1]['mfu_train']:.2f}"
+              f"{pair(sp(b1, bw, 'fwd_ms'), sp(b1, bw, 'train_ms')):>16}{pair(sp(b1, tw, 'fwd_ms'), sp(b1, tw, 'train_ms')):>16}"
+              f"{pair(sp(b4, bw4, 'fwd_ms'), sp(b4, bw4, 'train_ms')):>16}{(f'{share:.0%}' if share is not None else '-'):>13}")
+    print("\n'FP8 kernels' = share of the blockwise fwd+bwd GPU time in kernels named as FP8 / quantisation (0% would"
+          " mean FP8 never engaged). 16k = 4 x 4k sequences per micro-batch.")
+
+
 def cmd_summary(a):
     print(f"{'id':<12}{'E[R]':>6}{'meas s':>8}{'pred s':>8}{'ratio':>7}{'roll':>7}{'upd':>7}{'bc':>7}{'W/GPU':>7}")
     for c in sorted(DATA.glob("*/compare.json")):
@@ -811,7 +950,7 @@ def cmd_archive(a):
         sys.exit(f"no {RAW}: nothing to archive")
     n = 0
     for d in sorted(p for p in RAW.iterdir() if p.is_dir()):
-        if d.name.startswith("decode") or d.name in ("moe_bench", "moe_width"):
+        if d.name.startswith("decode") or d.name in ("moe_bench", "moe_width", "fp8_width"):
             files = sorted(d.glob("*.json"))
             if files:
                 (ARCHIVE / d.name).mkdir(parents=True, exist_ok=True)
@@ -843,7 +982,9 @@ if __name__ == "__main__":
     s = sub.add_parser("predict"); s.add_argument("ids", nargs="*"); s.add_argument("--force", action="store_true")
     s = sub.add_parser("compare"); s.add_argument("id")
     sub.add_parser("decode"); sub.add_parser("split"); sub.add_parser("summary"); sub.add_parser("archive")
-    sub.add_parser("latency"); sub.add_parser("stages"); sub.add_parser("moebench"); sub.add_parser("moewidth")
+    sub.add_parser("latency"); sub.add_parser("stages"); sub.add_parser("moebench"); sub.add_parser("moewidth"); sub.add_parser("fp8width")
+    sub.add_parser("ceiling")
     a = ap.parse_args()
-    {"plan": cmd_plan, "predict": cmd_predict, "compare": cmd_compare, "decode": cmd_decode, "latency": cmd_latency, "stages": cmd_stages, "moebench": cmd_moebench, "moewidth": cmd_moewidth,
+    {"plan": cmd_plan, "predict": cmd_predict, "compare": cmd_compare, "decode": cmd_decode, "latency": cmd_latency, "stages": cmd_stages, "moebench": cmd_moebench, "moewidth": cmd_moewidth, "fp8width": cmd_fp8width,
+     "ceiling": cmd_ceiling,
      "split": cmd_split, "summary": cmd_summary, "archive": cmd_archive}[a.cmd](a)
