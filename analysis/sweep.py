@@ -19,6 +19,7 @@ import pandas as pd
 
 from feasibility import (evaluate, max_compute_operating_point, steps_and_c_rl, best_lag_split, with_cfg,
                          required_bcast_mbps)
+from specs import AlgoSpec
 from . import cache
 from .spec import fmt_duration
 
@@ -69,19 +70,35 @@ def _plot(value=NAN, fallback=NAN, note=None):
     return dict(value=value, fallback=fallback, note=note)
 
 
+# --- best split of the staleness budget -----------------------------------------------------------
+def best_split(cfg, solve=max_compute_operating_point, score=lambda op: op["t_step"]):
+    """best_lag_split at cfg's own maximum staleness (2 by default). A config that is on-policy, or sets
+    k_broadcast or k_rollout itself, keeps them."""
+    if (cfg.k_broadcast, cfg.k_rollout) == (1, 1):
+        return best_lag_split(cfg, AlgoSpec(staleness=cfg.staleness).max_lag, solve, score)
+    res = solve(cfg)
+    return None if res is None else dict(k_rollout=cfg.k_rollout, k_broadcast=cfg.k_broadcast, result=res)
+
+
+def _evaluate_split(cfg, window_s):
+    """evaluate at its best split: the fewest GPUs that make the window, else the fastest wall-clock."""
+    return best_split(cfg, lambda c: evaluate(c, window_s),
+                      lambda ev: ev["gpus"] if ev["feasible"] else cfg.stock_gpus + ev["wall_s"])
+
+
 # --- metrics ------------------------------------------------------------------------------------
 def min_gpus(cfg, window_d):
     """Minimum GPUs to finish cfg's target in window_d. A miss keeps the GPUs that reach the fastest
     achievable wall-clock as a hollow fallback, labelled with that wall-clock."""
-    if cfg is None:
+    best = cfg and cached(_evaluate_split, cfg, window_d * DAY)
+    if not best:
         return {**_plot(note="no-fit"), "status": "nofit"}
-    ev = cached(evaluate, cfg, window_d * DAY)
-    if not ev["runnable"]:
-        return {**_plot(note="no-fit"), "status": "nofit"}
+    ev = best["result"]
     r = ev["r"]
     common = dict(gpus=ev["gpus"], wall_d=ev["wall_d"], train_frac=ev["frac"], bottleneck=ev["bottleneck"],
                   steps=ev["steps"], cost=ev["cost"], pct_stock=ev["pct_stock"], eta=ev["eta"],
-                  t_step=r.t_step, t_update=r.t_update, t_rollout=r.stages["rollout+verify"], t_bc=r.t_bc)
+                  t_step=r.t_step, t_update=r.t_update, t_rollout=r.stages["rollout+verify"], t_bc=r.t_bc,
+                  k_rollout=best["k_rollout"], k_broadcast=best["k_broadcast"])
     if ev["feasible"]:
         return {**_plot(value=ev["gpus"]), "status": "ok", **common}
     return {**_plot(fallback=ev["gpus"], note=fmt_duration(ev["wall_d"] * DAY)), "status": "infeas", **common}
@@ -89,34 +106,22 @@ def min_gpus(cfg, window_d):
 
 def max_compute(cfg, stock, window_d):
     """Max RL compute a stock can spend in window_d at its fastest split, net of failure downtime."""
-    return _max_compute_row(cached(max_compute_operating_point, cfg, stock), window_d)
-
-
-def _best_lag(cfg, max_lag):
-    return best_lag_split(cfg, max_lag)
-
-
-def max_compute_lag(cfg, stock, window_d, max_lag):
-    """max_compute with a max policy-lag budget, spent at its best (k_rollout, k_broadcast) split
-    (feasibility.best_lag_split). max_lag = 0 is on-policy: serial stages, no pipelining."""
-    if max_lag == 0:
-        row = max_compute(with_cfg(cfg, k_broadcast=0, k_rollout=1), stock, window_d)
-        return {**row, "k_rollout": 1, "k_broadcast": 0}
-    best = cached(_best_lag, with_cfg(cfg, stock_gpus=stock), max_lag)
+    best = cached(best_split, with_cfg(cfg, stock_gpus=stock))
     if best is None:
         return {**_plot(note="no-fit"), "status": "nofit"}
-    return {**_max_compute_row(best["result"], window_d), "k_rollout": best["k_rollout"],
-            "k_broadcast": best["k_broadcast"]}
-
-
-def _max_compute_row(op, window_d):
-    if op is None:
-        return {**_plot(note="no-fit"), "status": "nofit"}
+    op = best["result"]
     steps, c_rl = steps_and_c_rl(op, window_d * DAY)
     return {**_plot(value=c_rl), "status": "ok", "gpus_used": op["gpus"], "steps": steps,
             "t_step": op["t_step"], "t_update": op["t_update"], "t_rollout": op["t_rollout"],
             "t_bc": op["t_broadcast"], "mfu": op["mfu_hw"], "bottleneck": op["bottleneck"],
-            "train_frac": op["frac"], "eta": op["eta"], "quality_adjusted": c_rl * op["eta"]}
+            "train_frac": op["frac"], "eta": op["eta"], "quality_adjusted": c_rl * op["eta"],
+            "k_rollout": best["k_rollout"], "k_broadcast": best["k_broadcast"]}
+
+
+def max_compute_lag(cfg, stock, window_d, max_lag):
+    """max_compute at maximum staleness max_lag. 0 is on-policy: serial stages, no pipelining."""
+    k = dict(k_broadcast=0, staleness=None) if max_lag == 0 else dict(k_broadcast=1, staleness=max_lag)
+    return max_compute(with_cfg(cfg, k_rollout=1, **k), stock, window_d)
 
 
 def required_link(cfg, window_d):

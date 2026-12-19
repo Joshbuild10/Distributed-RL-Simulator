@@ -85,7 +85,9 @@ SECTION_NOTES = {
          "wall-clock (the whole stock, split optimally), with that wall-clock written in it. No-fit means the "
          "weights or the trainer replica exceed one node. Past a point more GPUs stop helping: each step "
          "has a serial floor (the weight broadcast over the WAN, or decode streaming the weights from HBM), "
-         "so only bigger batches, faster links or more bandwidth per node buy wall-clock.",
+         "so only bigger batches, faster links or more bandwidth per node buy wall-clock. Trained responses are "
+         "at most 2 steps stale (unless a chart says otherwise), and each run uses the fastest way to spend "
+         "that: how many batches are in generation at once, and how many steps apart the broadcasts are.",
     "2.1": "Decentralisation costs serial latency, from two sources. (i) Weights cross the WAN every step: "
            "the trainer's gradient all-reduce between its sites, and the broadcast to inference. (ii) The "
            "number of inference waves, set by the HBM a node pools. A datacentre relaxes both: 72-GPU NVL72 "

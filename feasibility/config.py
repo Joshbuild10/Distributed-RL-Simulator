@@ -3,6 +3,7 @@ config.py -- FeasConfig: every knob of the feasibility study, and how it builds 
 trainer and inference GPU counts.
 """
 from dataclasses import dataclass, field, replace
+from typing import Optional
 
 from specs import ModelSpec, RLSpec, AlgoSpec, HWSpec, NetSpec, VerifySpec, PenaltySpec, Scenario
 from .hardware import PUE, SERVER_OVERHEAD, GPU_STEP, node_hw
@@ -26,8 +27,9 @@ class FeasConfig:
     grad_compression: float = 150.0     # Gradient compression on that all-reduce: Rahman's default (4-bit + top-k
                                         #   sparsification with error feedback; Covenant-72B ran 146x)
     k_broadcast: float = 1              # Weights reach inference every k_broadcast steps (0 = on-policy, serial stages)
-    k_rollout: float = 1                # Rollout pipelining depth (batches in generation at once).
-                                        #   Max policy lag = k_broadcast + k_rollout - 1; see solver.best_lag_split
+    k_rollout: float = 1                # Rollout pipelining depth (batches in generation at once)
+    staleness: Optional[float] = None   # Maximum staleness k. None = 2 k_broadcast + k_rollout - 1 (full overlap), so 2 by
+                                        #   default; see solver.best_lag_split
     inf_tp_max: int = 1                 # Largest tensor-parallel serving group the fabric allows (nodes/group).
 
     # RL run config (per-step compute)
@@ -95,7 +97,7 @@ class FeasConfig:
                           compression_ratio=self.compression,
                           grad_compression=self.grad_compression if self.train_distributed else 1.0,
                           k_broadcast=self.k_broadcast,       # >=1 => overlapped (max); 0 => serial (sum)
-                          k_rollout=self.k_rollout,
+                          k_rollout=self.k_rollout, staleness=self.staleness,
                           b_weights_inf=self.b_weights_inf, b_kv=self.b_kv,
                           act_site_parallel=True),   # replica node: activation SP-sharded within the node
             train_hw=HWSpec("trainer", n_nodes=n_train_nodes, gpus_per_node=train_node,
@@ -122,6 +124,7 @@ def config_lines(cfg):
     produced it (PROJECT_CONTEXT's reproducibility requirement: every number traceable to a
     logged config). `_cfg_hdr` (feasibility.py) is the one-line compact version used in table
     titles; this is the full version for a standalone config block."""
+    max_lag = AlgoSpec(k_broadcast=cfg.k_broadcast, k_rollout=cfg.k_rollout, staleness=cfg.staleness).max_lag
     return [
         f"target_c_rl: {cfg.target_c_rl:.3e} FLOP",
         f"model: {cfg.model.name}",
@@ -133,7 +136,7 @@ def config_lines(cfg):
         f"compression: {cfg.compression:g}x",
         f"trainer: {f'distributed -- gradient all-reduce every step over the same link at {cfg.grad_compression:g}x' if cfg.train_distributed else 'co-located (gradient sync free)'}",
         f"staleness: k_broadcast {cfg.k_broadcast:g}, k_rollout {cfg.k_rollout:g} "
-        f"({'on-policy, serial/sum' if cfg.k_broadcast < 1 else f'max lag {cfg.k_broadcast + cfg.k_rollout - 1:g} steps, overlapped/max, broadcast /{cfg.k_broadcast:g}, rollout /{cfg.k_rollout:g}'})",
+        f"({'on-policy, serial/sum' if cfg.k_broadcast < 1 else f'max lag {max_lag:g} steps, overlapped/max, broadcast /{cfg.k_broadcast:g}, rollout /{cfg.k_rollout:g}'})",
         f"batch: {cfg.prompts_per_batch} prompts x {cfg.responses_per_prompt} responses "
         f"= {cfg.prompts_per_batch * cfg.responses_per_prompt:,} rollouts/step",
         f"prompt_len: {cfg.prompt_len:,} tok",

@@ -2,11 +2,12 @@
 Section 2.1 -- decentralised vs a centralised datacentre: what the WAN, the node size and the trainer's
 placement cost, holding everything else at the threat model.
 """
-from feasibility import MODELS, per_step_flop, with_cfg
+from feasibility import MODELS, lag_splits, per_step_flop, with_cfg
 from model import simulate
+from specs import AlgoSpec
 from ..scenarios import TARGETS, scenario
 from ..spec import Fig, register, stock_label
-from ..sweep import max_compute, max_compute_lag, min_gpus, sweep
+from ..sweep import best_split, max_compute, max_compute_lag, min_gpus, sweep
 from ..spec import fmt_count
 from .feasibility import days, target_label, target_refs
 
@@ -48,9 +49,8 @@ def dec_vs_cen_min(opts):
 @register("dec_vs_cen_max", "2.1")
 def dec_vs_cen_max(opts):
     return _setups_max("2o", "Decentralised vs centralised: maximum RL compute in 180 days", opts,
-                       caption=CEN_NOTE + " The decentralised ceiling is a per-step latency wall, not the WAN alone: "
-                       "one decode wave on a 16-GPU island takes about as long as the 1 Gbps broadcast, "
-                       "so compressing the weights further lifts it only slightly.")
+                       caption=CEN_NOTE + " The decentralised ceiling is a per-step latency wall set by the 1 Gbps "
+                       "broadcast; compressing the weights further raises it until decode binds (2v).")
 
 
 @register("dec_vs_cen_min_4x", "2.1")
@@ -120,14 +120,18 @@ WINDOW_D = 180
 
 def _walls(cfg, compressions, window_d):
     """The stage floors that more GPUs cannot lower, as compute in the window: the weight broadcast at
-    each compression (rises with it), and the trainer's gradient all-reduce (flat). Both from the
-    simulator's own stage times, GPU-independent."""
+    each compression (rises with it), sent as rarely as the staleness budget allows, and the trainer's
+    gradient all-reduce (flat). Both from the simulator's own stage times, GPU-independent."""
     budget = window_d * 86400 * per_step_flop(cfg)
+    if (cfg.k_broadcast, cfg.k_rollout) == (1, 1):
+        cfg = with_cfg(cfg, k_broadcast=max(kb for _, kb in lag_splits(AlgoSpec(staleness=cfg.staleness).max_lag)),
+                       staleness=None)
     def bc(c):
         cc = with_cfg(cfg, compression=c)
         return simulate(cc.build(cc.train_gpus_per_node, cc.gpus_per_node)).t_bc
     bcast = tuple((c, budget / bc(c)) for c in compressions)
-    guides = [("Broadcast wall (1 Gbps)", bcast)]
+    every = f", sent every {cfg.k_broadcast:g} steps" if cfg.k_broadcast > 1 else ""
+    guides = [(f"Broadcast wall (1 Gbps{every})", bcast)]
     t_sync = simulate(cfg.build(2 * cfg.train_gpus_per_node, cfg.gpus_per_node)).t_sync
     if t_sync and t_sync > 0:
         y = budget / t_sync
@@ -151,14 +155,14 @@ def walls_roofline(opts):
                xlabel="Weight-broadcast compression over 1 Gbps (equivalently, link speed x compression)",
                ylabel="RL compute (FLOP)", x_fmt=lambda c: f"{c:g}x", series_fmt=lambda n: f"{n}-GPU inference nodes",
                guides=_walls(base, ROOF_COMPRESSIONS, WINDOW_D), marks=marks,
-               caption="Each line follows the broadcast wall until it meets its node's decode wall, where more "
-                       "compression stops helping. A bigger node raises the decode wall but not the broadcast wall, "
-                       "so at the threat model's 16x every node size reaches the same ceiling. With 128-GPU nodes the "
-                       "trainer's per-step gradient all-reduce binds before decode does.")
+               caption="Each line rises with the broadcast wall until decode on its node size takes over, where more "
+                       "compression stops helping. The wall is the broadcast at the fewest sends the maximum "
+                       "staleness allows; the lines sit below it because generation and training share the same staleness. "
+                       "With 128-GPU nodes the trainer's per-step gradient all-reduce binds before decode does.")
 
 
 # --- Off-policy lag ---------------------------------------------------------------------------------
-LAGS = (0, 1, 4, 16)
+LAGS = (0, 1, 2, 4, 16)
 
 
 def _lag_label(k):
@@ -174,7 +178,8 @@ def _lag_max(fig_id, title, opts, setup, caption):
 
 
 LAG_NOTE = ("Each lag budget k is spent at its best split between the broadcast interval and the rollout "
-            "pipeline depth (max lag = k_broadcast + k_rollout - 1). The lag's sample-efficiency cost is not charged.")
+            "pipeline depth. The other charts do the same at k = 2, the least at which broadcast, rollout and update "
+            "can fully overlap (k = 2 k_broadcast + k_rollout - 1). The lag's sample-efficiency cost is not charged.")
 
 
 @register("lag_dec", "2.1")
@@ -200,14 +205,13 @@ def _batch_label(b):
     return "1M" if b >= 1_048_576 else f"{b / 1024:g}k"
 
 
-def _step_walls(cfg, window_d):
-    """Steps in the window allowed by the broadcast (GPU-independent) and by the decode floor: rollout +
-    verify with one sequence per inference node, which no number of extra nodes can shorten."""
-    t = window_d * 86400
-    one = simulate(cfg.build(cfg.train_gpus_per_node, cfg.gpus_per_node))
+def _latency_wall(cfg, window_d):
+    """Steps in the window with unlimited GPUs, at the best split of the staleness budget: one sequence per
+    inference node and a trainer so large that only its gradient all-reduce is left."""
     n_seq = cfg.prompts_per_batch * cfg.responses_per_prompt * cfg.omega
-    floor = simulate(cfg.build(2 * cfg.train_gpus_per_node, int(n_seq + 1) * cfg.gpus_per_node))
-    return t / one.t_bc, t / floor.stages["rollout+verify"]
+    def t_step(c):
+        return simulate(c.build(100_000 * c.train_gpus_per_node, int(n_seq * c.k_rollout + 1) * c.gpus_per_node)).t_step
+    return window_d * 86400 / best_split(cfg, t_step, lambda t: t)["result"]
 
 
 @register("steps_batch", "2.1")
@@ -215,14 +219,13 @@ def steps_batch(opts):
     data = sweep({"B": [p * 512 for p in STEP_PROMPTS], "setup": list(SETUPS)},
                  lambda p: max_compute(scenario(opts, p["setup"], prompts_per_batch=p["B"] // 512,
                                                 responses_per_prompt=512), NODE_STOCK, WINDOW_D))
-    bc, dec = _step_walls(scenario(opts, "decentralised"), WINDOW_D)
+    wall = _latency_wall(scenario(opts, "decentralised"), WINDOW_D)
     lo, hi = data["B"].cat.categories[0], data["B"].cat.categories[-1]
     return Fig("2y", f"RL steps by batch size ({stock_label(NODE_STOCK)}-GPU stock, {WINDOW_D} days)", "lines",
                data.assign(value=data["steps"]), x="B", series="setup", fmt="count",
                xlabel="Batch (responses per step)", ylabel=f"RL steps in {WINDOW_D} days", x_fmt=_batch_label,
                series_fmt=str.capitalize,
-               guides=((f"Decentralised latency wall ({fmt_count(min(bc, dec))} steps)",
-                        ((lo, min(bc, dec)), (hi, min(bc, dec)))),),
+               guides=((f"Decentralised latency wall ({fmt_count(wall)} steps)", ((lo, wall), (hi, wall))),),
                caption="FLOP per step grows with the batch; the number of steps does not. Decentralised steps "
                        "stay on the latency wall until the stock can no longer generate the batch in one wave. "
                        "Centralised steps fall with the batch because it is throughput-bound, so the "
@@ -233,15 +236,13 @@ def steps_batch(opts):
 def steps_length(opts):
     data = sweep({"er": list(STEP_ERS), "setup": list(SETUPS)},
                  lambda p: max_compute(scenario(opts, p["setup"], er=float(p["er"])), NODE_STOCK, WINDOW_D))
-    walls = {er: _step_walls(scenario(opts, "decentralised", er=float(er)), WINDOW_D) for er in STEP_ERS}
+    wall = tuple((er, _latency_wall(scenario(opts, "decentralised", er=float(er)), WINDOW_D)) for er in STEP_ERS)
     return Fig("2z", f"RL steps by mean response length ({stock_label(NODE_STOCK)}-GPU stock, {WINDOW_D} days)",
                "lines", data.assign(value=data["steps"]), x="er", series="setup", fmt="count",
                xlabel="Mean response length E[R] (tokens)", ylabel=f"RL steps in {WINDOW_D} days",
                x_fmt=lambda r: f"{r / 1000:g}k", series_fmt=str.capitalize,
-               guides=(("Decode wall (one response per node; falls as 1/E[R])",
-                        tuple((er, w[1]) for er, w in walls.items())),
-                       ("Broadcast wall (16x over 1 Gbps; independent of E[R])",
-                        tuple((er, w[0]) for er, w in walls.items()))),
-               caption="Decentralised steps follow the lower of the two walls: the broadcast up to ~20k tokens, "
-                       "then sequential decoding. Max response length is 2 x E[R]; above 64k it exceeds "
+               guides=(("Decentralised latency wall (unlimited GPUs)", wall),),
+               caption="Decentralised steps follow the latency wall: the broadcast sets it up to ~40k tokens and "
+                       "sequential decoding beyond, where the stock also runs short. Max response length is "
+                       "2 x E[R]; above 64k it exceeds "
                        "Llama-3.1's 128k context window, so those points assume a longer-context model.")

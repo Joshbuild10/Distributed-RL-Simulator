@@ -17,7 +17,8 @@ given step sees the same prompts in every run: step-time series are paired acros
 each other step for step), and same-step ratios resolve differences far below the ~5% step-to-step noise.
 
 **Reproduce:** every number here comes from `python experiments/runpod/analyse.py <decode | compare <id> | split |
-latency | ceiling | stages | moebench | moewidth | summary>`.
+latency | ceiling | stages | moebench | moewidth | summary>`. The version-chain check against the run timers
+(finding 10) is `python experiments/runpod/chain_measured.py`, and the simulated one is `chain_replay.py`.
 
 | session | hardware | what | status |
 |---|---|---|---|
@@ -111,7 +112,7 @@ Ratios are **measured / model** throughout, for throughput or time as labelled.
    cites. It is an evader optimisation, not part of the default: the draft has to be kept current with the policy
    (FastGRPO trains it online; off-the-shelf EAGLE-3 gave it only 1.09-1.31x at GRPO's high concurrency), and the
    gain needs low concurrency per engine. The ceiling has ~10 sequences per 16-GPU node, so the batch-1-8 figures
-   apply there. At the ceiling it roughly cancels the measured decode loss (finding 14).
+   apply there. At the ceiling it cancels the measured decode loss, which at k = 2 mostly saves GPUs (finding 14).
 9. **FP8 is worth ~1.35-1.55x per stage at frontier width, not the model's 2x, and ~1.0x end to end at 4B.**
 
    | where | measured | model |
@@ -127,18 +128,27 @@ Ratios are **measured / model** throughout, for throughput or time as labelled.
    Decision (2026-12-17): the paper keeps 2x as the upper bound and uses ~1.5x as the measured central value (§Q5).
    For the countermeasures analysis, quantisation is a modest lever, not an order of magnitude. Jet-RL (arXiv
    2601.14243) reports the same scale independently: 1.16x end to end (8B), up to 1.33x rollout and 1.41x training.
-   At the ceiling FP8 does less still, because the TP all-reduce cost doesn't shrink with the bytes: 2.4-3.2e26
-   alone at measured decode, against the 5.21e26 the paper's FP8 row gives (finding 14).
+   At the ceiling, where the TP all-reduce cost doesn't shrink with the bytes, FP8 alone gives 4.3-5.0e26 at measured
+   decode, against the 5.21e26 of the paper's FP8 row (k = 2; 2.8-3.4e26 at k = 1, finding 14).
 
 **Pipelining**
 
-10. **Rollout pipelining works as modelled until the trainer binds, and not when the generator is full.** With
-    spare generator concurrency, raising the allowed staleness from 1 to 4 steps cut the step 2.1x (12.0 -> 5.8 s)
-    before the trainer floor; with a full generator the sustained rate did not improve (§K1). The rollout-bound
-    points are within 8-24% of the pre-registered model, with `k = max_age`. At age 2 the measured gain was 1.43x
-    against 1.63x modelled (~0.88 of it). Beyond k ≈ 2.5 the trainer floor binds (rollout 12 s, trainer ~4.7 s), so
-    the shape `max(rollout / k, update)` is tested but the multiplier at k = 4-16, which the paper's k sweep uses, is
-    not. This tests throughput only; the learning cost of staleness is left to the paper's literature review.
+10. **Rollout pipelining works until the trainer binds, and the step time follows the version chain.** With spare
+    generator concurrency, raising the maximum age from 1 to 4 steps cut the step 2.1x (12.0 -> 5.8 s) before the
+    trainer floor; with a full generator the sustained rate did not improve (§K1). Stages overlap only across
+    *different* weight versions. One version's weights are broadcast, generated on and trained on in sequence, so
+
+        step = max(update, broadcast, (broadcast + generation + update) / (k + 1))        k = max_age
+
+    With the measured stage times this reproduces all 25 async runs within -3% to +5%. The chain is the binding term
+    in 17 of them (median error 1.6%), where the old `generation / k` is 3-70% too slow. `model.py` now has this term
+    (2026-12-18). It also fixes what k means: rollout, update and broadcast fully overlap from k = 2, not k = 1, so
+    the paper's numbers are k = 2 numbers (finding 14). An event-by-event replay of the schedule (`chain_replay.py`,
+    4,000 random cases) matches the model within 0.1% at k_b = 1 and wherever the stages fully overlap; below that at
+    k_b > 1 the model is never too fast (1% slow on average). The replay also shows what charging mean stage times leaves
+    out: if every stage varies from step to step by 10%, the headline's balanced step is 7% longer. Not tested: a broadcast comparable to the other stages (at most
+    1.2 s here), and the gain beyond k ≈ 2.5, where the trainer floor takes over (rollout 12 s, trainer ~4.7 s). This
+    is throughput only; the learning cost of staleness is left to the paper's literature review.
 
 **MoE training**
 
@@ -174,35 +184,40 @@ Ratios are **measured / model** throughout, for throughput or time as labelled.
 
 **The paper's ceiling**
 
-14. **At measured decode efficiency the k = 1 ceiling is 1.5-2.3e26, not 2.61e26** (`analyse.py ceiling`; the
-    solver's own knobs, Llama-3.1-405B, 180 d, 1 Gbps, 16x):
+14. **At k = 2, slower decode costs GPUs, not the ceiling. WAN goodput is what breaks the headline**
+    (`analyse.py ceiling`; the solver's own knobs, Llama-3.1-405B, 180 d, 1 Gbps, 16x). k is the maximum staleness,
+    spent at its best split between batches in generation (k_r) and the broadcast interval (k_b), as in the dashboard's
+    feasibility charts:
 
-    | case | ceiling | binds |
-    |---|---|---|
-    | modelled (paper default) | 2.61e26 | decode = broadcast |
-    | trainer MFU 0.40 -> 0.20 | 2.61e26 (unchanged) | broadcast |
-    | decode x0.72-0.80 (finding 7, intra-node all-reduce cost) | 2.11-2.34e26 | decode |
-    | decode x0.5-0.6 (cross-node all-reduce 2-3x) | 1.47-1.76e26 | decode |
-    | + speculative decoding x2 (evader engineering) | 2.61e26 | broadcast |
-    | + WAN goodput 0.72-0.88 (AuroraRL) | 1.88-2.29e26 | broadcast |
-    | FP8 at measured decode (paper's FP8 row: 5.21e26) | 2.40-3.15e26 | decode |
-    | FP8 + speculative decoding | 4.75-5.21e26 | decode / broadcast |
+    | case | k = 2 ceiling | GPUs there | binds | GPUs for 2.5e26 | k = 1 ceiling |
+    |---|---|---|---|---|---|
+    | modelled (paper default) | 2.61e26 | 134k | broadcast | 105k | 2.46e26 |
+    | trainer MFU 0.40 -> 0.20 | 2.61e26 | 166k | broadcast | 135k | 2.46e26 |
+    | decode x0.72-0.80 (finding 7, intra-node all-reduce cost) | 2.61e26 | 195-205k | broadcast | 185-192k | 2.11-2.22e26 |
+    | decode x0.5-0.6 (cross-node all-reduce 2-3x) | 2.59-2.61e26 | 283k-1.1M | broadcast / chain | 241-473k | 1.73-1.89e26 |
+    | + speculative decoding x2 (evader engineering) | 2.61-2.83e26 | 134k-1.5M | broadcast / chain | 101-105k | 2.46-2.61e26 |
+    | WAN goodput 0.72 / 0.88 (AuroraRL) | 2.02 / 2.29e26 | 1.5M / 99k | chain / broadcast | out of reach | 1.88 / 2.27e26 |
+    | + speculative decoding (decode x0.6 x 2) | 2.12 / 2.45e26 | 1.5M | chain | out of reach | 1.88 / 2.29e26 |
+    | FP8 at measured decode (paper's FP8 row: 5.21e26) | 4.29-5.04e26 | 1.5M | chain | 67-78k | 2.82-3.36e26 |
+    | FP8 + speculative decoding | 5.21e26 | 127-199k | broadcast | 49k | 4.05-4.55e26 |
 
-    - **Without speculative decoding (the default), decode binds at 0.5-0.8 of its modelled speed.** Grok-4 scale
-      (2.5e26 in 180 d) is then out of reach at k = 1. The central case (x0.72) is 2.1e26, about 0.8x the headline.
-    - **The headline's margin is 4%.** 2.61e26 vs the 2.5e26 Grok-4 estimate: decode at below ~0.96 of the model,
-      or ~0.9 ms/token of extra non-overlapped latency (17 s per 20k-token step), already misses it at k = 1.
+    - **The headline is a k = 2 number.** The model counted one-step-stale runs (k = 1) as fully overlapped, but that
+      leaves no step for the broadcast to arrive in (finding 10). The default is now labelled k = 2 and its numbers are
+      unchanged. A true k = 1 reaches 2.46e26, and only with the whole 1.5M stock (2.01e26 on the same 134k GPUs).
+    - **At k = 2 measured decode keeps the ceiling.** A second batch in generation hides the slower decode behind the
+      broadcast, for more inference GPUs. Grok-4 scale (2.5e26 in 180 d) needs ~192k GPUs at the central x0.72 instead of
+      105k, and 473k at x0.5. At k = 1 there is no such slack: 2.1e26 at x0.72, and Grok-4 is out of reach.
+    - **The margin is 4%, and it belongs to the broadcast.** 2.61e26 against the 2.5e26 Grok-4 estimate: sustained goodput
+      below ~0.96 of the nominal 1 Gbps misses it at any GPU count. Published runs got 0.72-0.88. More
+      compression or a deeper k buys it back (k = 4: 4.9e26).
     - **Multipliers are relative to the model's speed.** x0.72 scales the modelled decode (which already uses
-      `bw_eff` 0.85), i.e. ~0.61 of peak HBM bandwidth. Setting `bw_eff` to 0.70 is a different, milder change
-      (2.41e26). It also scales the KV and fixed terms with the weight reads; at the ceiling (batch ~1, KV ~12% of
-      decode) the difference is small.
-    - **Speculative decoding (~2x) cancels the decode loss**, and the ceiling returns to the broadcast wall. It belongs
-      with the evader optimisations, next to FP8 and k.
-    - **Trainer MFU cannot represent slower decode.** At the ceiling the solver sizes the trainer to the binding
-      stage, so MFU leaves the ceiling unchanged. Near it, GPU counts respond far more to decode than to MFU: the
-      minimum for 2e26 in 180 d goes from 95k GPUs to 232k at decode x0.72, and to 119k at trainer MFU 0.20. To make the
-      default reflect measured decode, lower the decode efficiency (`inf_bw_mult` ~0.7, or `bw_eff` 0.85 -> ~0.6);
-      no new model term is needed.
+      `bw_eff` 0.85), i.e. ~0.61 of peak HBM bandwidth. It also scales the KV and fixed terms with the weight reads; at
+      the ceiling (batch ~1, KV ~12% of decode) the difference is small.
+    - **Speculative decoding (~2x) cancels the decode loss** and brings the GPU count back to ~101-105k. It belongs with the
+      evader optimisations, next to FP8 and k.
+    - **Trainer MFU cannot represent slower decode.** The solver sizes the trainer to the step, so MFU moves GPU counts
+      only, and less than decode does (135k for Grok-4 at MFU 0.20, 192k at decode x0.72). To make the default reflect
+      measured decode, lower the decode efficiency (`inf_bw_mult` ~0.7, or `bw_eff` 0.85 -> ~0.6).
     - **Long tails:** the paper's mean-length decode lets the longest responses span several policy versions. The
       measured longest/mean ratio is 2.3 at a 16k cap (`l8b`) and 3-4 uncapped (§Q4), the factor at stake if tails
       had to finish within one version.
@@ -504,7 +519,8 @@ NVIDIA measured 56 tok/s.
 The 16-GPU node spans two servers, so the cross-node rows are the realistic range (TP16 across nodes was not
 measured). FP8's gain shrinks as the all-reduce share grows, because that term doesn't scale with bytes. Splitting the
 node as TP8 x PP2 instead avoids the cross-node all-reduce, but at batch 1 the two stages run in series: ~40 ms per
-token, worse than any TP16 row. The ceiling scales with this term (finding 14): x0.72 -> 2.11e26, x0.5 -> 1.47e26.
+token, worse than any TP16 row. At k = 2 this term sets the GPU
+count rather than the ceiling (finding 14): Grok-4 scale needs 192k GPUs at x0.72 and 473k at x0.5, against 105k modelled.
 
 Not run on the cluster: speculative decoding and the natural-length configs (they are in the 2-GPU `night_k`
 queue).
@@ -711,19 +727,22 @@ Mean step time over full-age steps (s); model pre-registered at hash `6f7d773d`:
   2.7 s, the model gives 11.1 / 6.8 / 5.8 / 5.8 against 12.0 / 8.4 / 5.8 / 5.7.
 - **Range tested:** the rollout (12 s) is only ~2.5x the trainer floor (~4.7 s), so ages above ~2.5 can only show
   the floor. Pipelining is measured as rollout-bound at age 1-2 (gain 1.43x vs 1.63x modelled). Ages 4 and 8 confirm
-  that the rollout is hidden, not that it is divided by 4 or 8. The paper's k sweep (k = 8 -> 1.09e27) uses the
-  untested part. The mechanism is close to an identity when the generator has spare concurrency, so this is a
+  that the rollout is hidden, not that it is divided by 4 or 8. The paper's k sweep (k = 8 -> 7.8e26)
+  uses the untested part. The mechanism is close to an identity when the generator has spare concurrency, so this is a
   moderate gap. A direct test needs rollout ≫ trainer (one prompt, 4-8 long samples, 16k cap).
 - **Full-generator regime:** evidence against a large sustained gain, not proof of none (kb1 112.5 s; kb4 ~100-118 s
   sustained), consistent with the model (115 -> 113). Counting batches in and out of the buffer (16 prompts per
   update) gives ~101 s per arriving batch for `kb1` and ~116 s for `kb4`, but one batch either way moves the latter
   to 101-135 s, so neither ordering is established. A longer `kb4` would pin this down; the 10-step window was
   shorter than the buffer's drain.
-- **Age -> k mapping:** neither `k = age` nor `k = age + 1` is literally what happens. At age 1, batches are
-  generated in overlapping pairs and finish together (the alternating steps): about 1.2-1.5 batches in flight on
-  average. Per batch, generation takes ~2x the model's single-batch estimate (the batch ends at its longest response,
-  ×1.29 here with 54% of samples at the cap; per-token latency ×1.3-1.6, below), and the partial overlap recovers most
-  of it. Net: `k = age` fits (1.08 at age 1); `k = age + 1` would predict 6.8 s against 12.0.
+- **Age -> k mapping: `k = age`, through the version chain.** At age 1 the generator holds up to two batches, and each
+  version still has to be generated on and then trained on within two steps: (0.1 + 19.3 + 4.7 + 0.8 overhead) / 2 =
+  12.5 s against 12.3 s measured over all steady steps. `ks2`: 8.9 against 8.7 s. This also explains the alternating
+  steps at age 1: the long ones are about one generation, the short ones about one update
+  (`chain_measured.py`). The generation time here is the measured slowest trajectory, ~2x the
+  model's single-batch estimate (the batch ends at its longest response, ×1.29 here with 54% of samples at the cap;
+  per-token latency ×1.3-1.6, below). That is why the pre-registered model, which divides its own shorter rollout by
+  k, also lands close at age 1 (1.08).
 - **In-loop decode latency matches the batch-1 fit (§C2) plus a KV term:** slowest trajectory 19.3 s for ~4,000
   tokens = 4.8 ms/token; fit 0.363 x 8.05 GB + 0.58 ms + KV of ~10 in-flight sequences (~2.9 GB x 0.363) = 4.6 ms
   (0.96). FP8: 4.05 ms measured vs 3.8 ms (0.93). The model's own per-token figure (weights at 0.85 of peak, no
@@ -769,8 +788,8 @@ The no-spec rates match the fixed-length sweep (8B: 6.5 vs 6.8 ms/token; 32B TP2
     set has it.
 - **For the paper:** an evader whose rollouts are latency-bound (single sequences, long tails, 405B at TP16, where
   §C2 puts decode at ~0.5-0.8 of the model) can recover that loss with speculative decoding. It is not part of the
-  default, so it belongs with the evader optimisations as a sensitivity row (finding 14: it returns the ceiling to
-  the broadcast wall, 2.61e26).
+  default, so it belongs with the evader optimisations as a sensitivity row (finding 14: at k = 2 it returns the GPU
+  count to ~101-105k; the ceiling stays near the broadcast wall, 2.61-2.83e26).
 
 ### K4. Small-batch decode latency: new points
 
@@ -886,8 +905,8 @@ Layer bench (`fp8_width.sh`, 4 layers, one GPU), FP8 speed-up over bf16, forward
 At frontier width every stage lands at ~1.35-1.55x, three independent ways (decode fit, KV in vLLM, training layer
 bench). 2x is the hardware peak ratio, not what any stage achieves. **Decision (2026-12-17): the paper keeps 2x
 as the upper bound and uses ~1.5x as the measured central value.** `model.py` is unchanged (its FP8 multipliers
-stay at the 2x bound). On the ceiling, FP8 alone gives 2.40-3.15e26 at measured decode, about 1.4-1.5x the measured
-bf16 ceiling. The paper's 5.21e26 needs speculative decoding as well (`analyse.py ceiling`).
+stay at the 2x bound). On the ceiling (k = 2), FP8 alone gives 4.29-5.04e26 at measured decode, on the full stock. The
+paper's 5.21e26 needs speculative decoding as well (`analyse.py ceiling`).
 
 ---
 
@@ -895,18 +914,19 @@ bf16 ceiling. The paper's 5.21e26 needs speculative decoding as well (`analyse.p
 
 | item | current model | measured | proposed change |
 |---|---|---|---|
-| **small-batch decode at the ceiling (405B TP16)** | weights / (0.85 x peak bw), 17.8 ms/token | ~25 ms intra-node-like, 30-35 ms with 2-3x cross-node all-reduce: **0.5-0.8 of the model** (§C2) | **the one change that moves the headline:** default decode efficiency ~0.7 (`inf_bw_mult` 0.72, ceiling 2.11e26), with 0.5-0.8 as the range; no new term needed. Speculative decoding (x2, back to 2.61e26) as an evader sensitivity row |
+| **small-batch decode at the ceiling (405B TP16)** | weights / (0.85 x peak bw), 17.8 ms/token | ~25 ms intra-node-like, 30-35 ms with 2-3x cross-node all-reduce: **0.5-0.8 of the model** (§C2) | default decode efficiency ~0.7 (`inf_bw_mult` 0.72), with 0.5-0.8 as the range. At k = 2 the ceiling stays 2.61e26 and Grok-4 scale goes from 105k to 192k GPUs (241-473k at x0.5-0.6). Speculative decoding (x2, back to ~101k) as an evader sensitivity row |
+| WAN goodput | full nominal link | not measured here; 0.72-0.88 in AuroraRL, ~0.7 in INTELLECT-2 | **the one change that moves the headline at k = 2:** 2.02-2.29e26, below Grok-4 scale. Add as a sensitivity row (`wan_mbps` 720-880) |
 | trainer efficiency, dense | flat 0.40 | 0.36-0.41 (TP1), 0.34-0.35 (TP2, 1-2 nodes), 0.29 (TP4, 14B) but 0.37 (TP4 x PP4, 32B) | not a simple function of TP degree; leave at 0.40 (deliberately optimistic). Don't lower it to stand in for slow decode: it moves GPU counts only, never the ceiling (finding 14) |
 | trainer efficiency, MoE | 0.40 | 0.13 (Qwen3-30B-A3B, NeMo recipe, 4k-token micro-batches); ~0.40 on one rank at 16k (§C4). At 235B / DeepSeek-V3 width the layer is GPU-bound at 4k: 0.84-0.90 of dense (§C5) | width-dependent, not a blanket MoE haircut: 0.13 for narrow MoE as shipped, ~dense for 235B+; optionally a host floor `t_layer = max(t_gpu, n_micro x ~8 ms)` per layer |
 | small-batch decode, general | weights / (0.85 x peak bw) | 0.82 x peak bw + 7-17 µs per TP all-reduce (rising with TP) + 0.7 ms | optional per-layer all-reduce term if TP-dependent results are reported; otherwise the decode-efficiency default above covers the headline |
 | decode wave count | integer waves | continuous batching | smooth the ceil (m30-3n flips 158 -> 191 s on one KV slot) |
 | inference efficiency, compute-bound | 0.30 | ~0.32-0.38 | ~0.35 |
 | inference efficiency, memory-bound | 0.85 | ~0.72-0.82 single-wave | ~0.78 |
-| FP8 compute multiplier (vLLM) | 2.0 | ~1.1-1.3 dense decode; 1.06-1.12x in the RL loop (§K2); FP8 weights 1.08x at RL batches (§Q1) | decided: 2x bound, ~1.5x central (§Q5); model unchanged. The paper's FP8 ceiling row (5.21e26) becomes 2.40-3.15e26 at measured decode |
+| FP8 compute multiplier (vLLM) | 2.0 | ~1.1-1.3 dense decode; 1.06-1.12x in the RL loop (§K2); FP8 weights 1.08x at RL batches (§Q1) | decided: 2x bound, ~1.5x central (§Q5); model unchanged. The paper's FP8 ceiling row (5.21e26) becomes 4.29-5.04e26 at measured decode (k = 2) |
 | FP8 KV cache (`b_kv`) | 1 byte -> with 2x compute, 2.1x rollout | 1.48x (vLLM), 1.47x in the loop at RL batches (§Q1) | keep 1-byte KV; the 2x compute part overstates |
 | FP8 training (`tput_mult_train`) | 2.0 | 1.34-1.39x at 32B-405B width (NeMo blockwise), 1.51-1.54x per-tensor; <1 at 4B (§Q2) | ~1.4-1.5 at frontier width |
-| rollout pipelining (`k_rollout`) | t_rollout / k, `k = max_age` | right shape and mapping (§K1); no sustained gain with a full generator | keep; `k = age` |
-| speculative decoding | not modelled (not part of the default) | EAGLE-3 2.1-2.4x at batch 1, 1.9x at batch 8 (§K3); 1.1-1.3x off the shelf at GRPO concurrency (FastGRPO) | evader sensitivity row: x2 on decode, cancelling the measured decode loss at the ceiling |
+| staleness (`staleness`, `k_rollout`) | was max(rollout / k, update, broadcast), with k = 1 fully overlapped | the version chain, (broadcast + generation + update) / (k + 1), `k = max_age`: 25 runs within -3% to +5% (§K1); no sustained gain with a full generator | **done (2026-12-18):** chain term added; full overlap is k = 2, the paper's default |
+| speculative decoding | not modelled (not part of the default) | EAGLE-3 2.1-2.4x at batch 1, 1.9x at batch 8 (§K3); 1.1-1.3x off the shelf at GRPO concurrency (FastGRPO) | evader sensitivity row: x2 on decode, cancelling the GPUs that measured decode adds |
 | trainer fixed per-step cost | none | ~2 s per update + ~1 s per step (4B, one GPU) | negligible at the paper's step sizes |
 | KV sizing (paged engines) | peak | between peak and expected; at natural lengths ~0.75-0.82 of expected, peak up to 2.6x pessimistic at 32k caps (§Q4) | use expected x ~0.8 |
 | MoE expert reads | expert-touch fix | confirmed at 1k; ~1.2-1.6x pessimistic at 4k-16k | keep; look at MoE KV/concurrency at long outputs |
@@ -916,10 +936,12 @@ bf16 ceiling. The paper's 5.21e26 needs speculative decoding as well (`analyse.p
 **For the feasibility and countermeasures sections:**
 - **Rollout-side modelling is trustworthy on one node** (within ~10% at 4k, bracketed at 16k), and across nodes
   for dense and MoE (1.01-1.11x).
-- **The ceiling's decode term is now constrained by TP ≤ 8 measurements (TP16 is extrapolated):** ~0.5-0.8 of the model at 405B
-  TP16, so the k = 1 ceiling is 1.5-2.3e26 without speculative decoding (central ~2.1e26), and Grok-4 scale is out of
-  reach at k = 1. The paper's x0.75 row is the optimistic end; with the default unchanged, add x0.6 / x0.5 rows
-  (1.76 / 1.47e26). Speculative decoding (~2x) restores 2.61e26, after which the broadcast binds.
+- **The decode term is now constrained by TP ≤ 8 measurements (TP16 is extrapolated):** ~0.5-0.8 of the model at 405B
+  TP16. At the paper's k = 2 this leaves the ceiling at 2.6e26 and roughly doubles the GPUs for Grok-4 scale (105k ->
+  192k central, up to 473k). The paper's decode x0.75 row is at the optimistic end; add x0.6 / x0.5 rows as GPU counts.
+- **The ceiling rests on the broadcast.** At 0.72-0.88 of the nominal link Grok-4 scale is out of reach at k = 2, with or
+  without speculative decoding. The escape routes are compression and staleness, so those are the assumptions to defend.
+- **State the headline as maximum staleness k = 2.** A strict one-step lag (k = 1) gives 2.46e26, on the whole stock.
 - **The trainer's parallelism penalty is smaller than session B suggested** at large model sizes (0.37 at TP4 x
   PP4 for 32B); MoE training efficiency (0.13) is the large trainer-side gap for narrow MoE only. Large MoE
   layers (235B, DeepSeek-V3) run at ~0.85-0.9 of dense (§C5).
@@ -940,7 +962,7 @@ bf16 ceiling. The paper's 5.21e26 needs speculative decoding as well (`analyse.p
   the RL runs (B4) are the in-loop check.
 - **The session A overnight RL data is indirect:** no step finished, and the lengths are assumed.
 
-## Status and next (2026-12-17)
+## Status and next (2026-12-18)
 
 **Done:** sessions A, B, C, K and Q, the MoE layer benchmarks (§C4-C5). Of the earlier options: the MoE reproduction,
 batch-1 decode to TP8 (not TP16 across nodes), the staleness sweep (throughput), NeMo's FP8 rollout in the loop, full
@@ -950,24 +972,25 @@ quantisation and natural-length KV sizing.
 literature review sets what is achievable in practice; §K1 covers only the throughput side.
 
 **Remaining, ranked by what they change in the paper** (costs at ~$4.39 per H100-hour, ~$4.79 on clusters, plus
-~1 h setup). Without speculative decoding in the default, decode binds the ceiling, so the decode term comes first:
+~1 h setup). Re-ranked 2026-12-18: at k = 2 the broadcast binds the ceiling and decode sets the GPU count (finding 14):
 
 | # | experiment | what it settles | cost | value |
 |---|---|---|---|---|
-| 1 | 2-node cluster: small-message `nccl-tests` all-reduce at TP8 vs TP16, then 70B bf16 (or 405B FP8) at TP8 vs TP16, batch 1-16, with and without EAGLE-3; log power | the default ceiling's binding term: 1.5 vs 2.3e26 rests on the cross-node all-reduce cost, now an extrapolation (finding 7); speculative decoding at the real shape; power of batch-1 decode nodes | ~$150-250 | highest |
-| 2 | EAGLE-3 acceptance as the policy drifts: a 2-GPU `ks`-style loop for ~200-300 steps with the draft frozen at the base model, acceptance logged at batch 1/8/16 (vLLM's metric names need fixing first: §K3 recorded none) | whether the evader's x2 survives RL without online draft training | ~$20-40 | medium: one sensitivity row |
-| 3 | staleness where rollout ≫ trainer: one prompt x 4-8 samples, 16k cap, `max_age` 1/2/4/8/16 | the k multiplier beyond 2.5 (§K1 tested the shape and k ≤ 2) | ~$30 | low-medium: close to an identity with spare concurrency |
-| 4 | weight broadcast over a real WAN (two pods in different regions, 100+ GB, single vs multi-stream) | link goodput; binds only once decode is sped up (speculative decoding, FP8) | <$20 | low: AuroraRL (72-88%) and INTELLECT-2 (~0.7) already give it; a goodput factor in the sensitivity table covers it |
+| 1 | weight broadcast over a real WAN (two pods in different regions, 100+ GB, single vs multi-stream, sustained over hours) | link goodput, the term that decides whether the headline clears Grok-4 scale (needs > ~0.96) | <$20 | high, but AuroraRL (72-88%) and INTELLECT-2 (~0.7) already bound it: a sensitivity row covers the paper without it |
+| 2 | 2-node cluster: small-message `nccl-tests` all-reduce at TP8 vs TP16, then 70B bf16 (or 405B FP8) at TP8 vs TP16, batch 1-16, with and without EAGLE-3; log power | GPUs for Grok-4 scale: 192k vs 473k rests on the cross-node all-reduce cost, now an extrapolation (finding 7); speculative decoding at the real shape; power of batch-1 decode nodes | ~$150-250 | medium-high: GPU counts, not the ceiling |
+| 3 | the version chain with a large broadcast: `ks1` / `ks2` with a 5-10 s delay injected into the weight sync, plus one prompt x 4-8 samples at a 16k cap with `max_age` 1/2/4/8 | the chain term where the broadcast matters (≤1.2 s so far), and the gain beyond k = 2.5 | ~$15-30 | medium: the term behind the k = 2 label and the k sweep |
+| 4 | EAGLE-3 acceptance as the policy drifts: a 2-GPU `ks`-style loop for ~200-300 steps with the draft frozen at the base model, acceptance logged at batch 1/8/16 (vLLM's metric names need fixing first: §K3 recorded none) | whether the evader's x2 survives RL without online draft training | ~$20-40 | low-medium: one sensitivity row |
 | 5 | MoE expert-parallel all-to-all and pipeline cost (the ~1.5x between the §C4 bench and session C) | closes the MoE trainer residual | ~$100 | low: GPU counts, not ceilings |
 | 6 | `d14b` with TP comm overlap; one long-cap (16-32k) RL run | trainer TP trend (finding 3); in-loop KV sizing at natural lengths (§Q4 covers it offline) | ~$50 each | low |
 
-On item 4: the simulator already computes the broadcast as volume / bandwidth. What a real WAN adds is the
+On item 1: the simulator already computes the broadcast as volume / bandwidth. What a real WAN adds is the
 achieved fraction of the nominal link (TCP over long round trips, stream count, loss), which can't be derived. It
 can be bounded from the published runs rather than measured.
 
 **Dropped:** s4b-g5 (the split curve is reproduced either side of it); session D (H200).
 
 **Model changes** are proposed in the table above, to be folded into `model.py` only where they change conclusions.
+Applied so far: the version chain and maximum staleness (2026-12-18).
 The base MFU and FP8 2x are kept by design.
 
 **Housekeeping:**

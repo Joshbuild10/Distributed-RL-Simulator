@@ -39,7 +39,7 @@ BW_HBM = η_bw  * BW_HBM^pk        (code: bw * bw_eff)
 | `B` | Rollout batch = `prompts_per_batch * G` | `size_batch` |
 | `ω` | Oversampling ratio (rollouts generated / rollouts trained on) | `oversample_ratio()` |
 | `k_b`, `k_r` | Broadcast interval (steps between weight syncs; 0 = on-policy); rollout pipelining depth (batches in generation at once) | `k_broadcast`, `k_rollout` |
-| `k` | Maximum staleness of a trained response, `k = k_b + k_r - 1` | `AlgoSpec.max_lag` |
+| `k` | Maximum staleness of a trained response; unless set, `k = 2 k_b + k_r - 1` (full overlap, §1) | `staleness`, `AlgoSpec.max_lag` |
 | `b_x` | Bytes per element: `b_w` served/broadcast weights, `b_w,tr` trainer weights, `b_g` grads, `b_opt` optimiser, `b_kv` KV | `b_weights_inf`, `b_weights_train`, `b_grads`, `b_optimiser`, `b_kv` |
 | `n_tr`, `n_inf` | Trainer / inference **node** counts | `train_hw.n_nodes`, `inf_hw.n_nodes` |
 | `g_tr`, `g_inf` | GPUs per trainer / inference node | `gpus_per_node` |
@@ -55,8 +55,9 @@ BW_HBM = η_bw  * BW_HBM^pk        (code: bw * bw_eff)
 ## 1. Step and run time
 
 ```
-T_step = max(T_roll / k_r + T_ver,  T_upd,  T_bc / k_b)        k_b >= 1  (off-policy, overlapped)
-T_step = T_roll + T_ver + T_upd + T_bc                         k_b = 0   (on-policy, serial)
+T_step = max(T_roll / k_r + T_ver,  T_upd,  T_bc / k_b,  T_chain)     k_b >= 1  (off-policy, overlapped)
+T_step = T_roll + T_ver + T_upd + T_bc                                k_b = 0   (on-policy, serial)
+T_chain = (T_bc + T_roll + T_ver + T_upd) / (k + 2 - k_b)
 T_run  = N_steps * T_step
 ```
 - `T_roll` is the time to generate all `k_r` batches in flight (§3), so one batch completes every
@@ -64,15 +65,23 @@ T_run  = N_steps * T_step
   happen inside the stage functions: `RolloutTerms.t_rollout` is already `T_roll / k_r`, and
   `broadcast_time` already returns `T_bc / max(k_b, 1)`.
 - `T_ver` is not divided by `k_r`: pipelining adds no verifier capacity.
-- Bottleneck = the stage with the largest time. At `k_b = 0` it is still reported, but every stage adds.
+- `T_chain` is the version chain. Stages overlap across *different* versions, but one version's weights must be
+  broadcast, generated on and trained on in that order, within the staleness budget. At `k_b = 1` that is three
+  stages in `k + 1` steps. At `k_b > 1` a version serves `k_b` batches, and the last one waits `k_b - 1` steps for
+  its turn, hence `k + 2 - k_b` (never too fast; a few % slow on average below full overlap).
+- **Full overlap** needs `k_b` steps to deliver, up to `k_b - 1` waiting, `k_r` generating and 1 updating: `2 k_b + k_r`
+  steps, or `k = 2 k_b + k_r - 1`. `T_chain` never binds there, so the step is the max of the stages. At the default
+  `k_b = k_r = 1` this is `k = 2`.
+- Bottleneck = the stage with the largest time, or "version chain" when `T_chain` exceeds them all. At `k_b = 0` it
+  is still reported, but every stage adds.
 - `N_steps` comes from the dataset when simulating a published run:
   `N_steps = ceil(N_prompts / prompts_per_batch) * N_epochs`. In the feasibility study it comes from
   the compute budget instead: `N_steps = C_RL / C_step` (§7).
-- Policy age = the maximum staleness `k = k_b + k_r - 1` steps: a response starts on weights up to `k_b - 1` steps
-  old and is trained `k_r` steps after it starts. This is the quantity papers bound (AReaL's staleness
-  `η`, prime-rl's `max_staleness`). Its sample-efficiency cost is **not** modelled, so a larger `k` only
-  ever helps (gap A-vi). `solver.best_lag_split(cfg, k)` tries every `(k_r, k_b)` with that staleness and keeps
-  the fastest step.
+- Policy age = the maximum staleness `k`, counted from the version a response started on to the version it trains.
+  This is the quantity papers bound (AReaL's staleness `η`, prime-rl's `max_staleness`). Lengths are means, so it
+  is the staleness of a mean-length response; longer ones can be older. Its sample-efficiency cost is **not**
+  modelled, so a larger `k` only ever helps (gap A-vi). `solver.best_lag_split(cfg, k)` tries the `(k_r, k_b)`
+  splits of that staleness and keeps the fastest step.
 
 ## 2. Update
 
@@ -295,6 +304,8 @@ One routine sizes everything, so the two solvers built on it cannot disagree.
 **`min_gpus_for_tsb(τ)`** — smallest cluster whose step fits a per-step time budget `τ`:
 ```
 k_b >= 1:  T_bc / k_b <= τ,     τ_roll = τ_upd = τ
+           and, if k < 2 k_b + k_r - 1:  rem = (k + 2 - k_b) * τ - T_bc,
+                                (τ_roll, τ_upd) = (min(τ, a * rem / k_r), min(τ, (1 - a) * rem))  for a in {0.05, ..., 0.95}
 k_b = 0:   rem = τ - T_bc,      (τ_roll, τ_upd) = (a * rem, (1 - a) * rem)  for a in {0.2, 0.3, ..., 0.8}
 
 GPUs_inf = smallest multiple of 16 with  T_roll / k_r + T_ver <= τ_roll            (bisection)
@@ -327,8 +338,11 @@ optimal_split(budget) = min_gpus_for_tsb(τ*), with τ* the smallest budget that
 C_RL,max(T)  = C_step * T / T_step*                          (T_step* from optimal_split(stock))
 MFU_achieved = C_step / (T_step* * Σ_allocated F^pk)
 ```
-For a staleness budget `k`, `best_lag_split` solves this at each split `(k_r, k_b) = (1, k), ..., (k, 1)` and
-keeps the one with the smallest `T_step*`.
+For a staleness budget `k`, `best_lag_split` solves this at each split `(k_r, k_b)` from full overlap
+(`k_r = k + 1 - 2 k_b`) to the most batches the version chain allows (`k_r = k + 2 - k_b`), and keeps the one with
+the smallest `T_step*`. The feasibility charts and tables do this at `k = 2`, for minimum GPUs as well (fewest GPUs that
+make the window); 2g is the exception, at full overlap. The default config keeps `k_b = k_r = 1`. `k_b = 2` wins only
+when the broadcast outlasts generation and the update together, `k_r > 1` when generation is the longest stage.
 
 **Required link** — the slowest `link * compression` that keeps the broadcast hidden:
 ```
@@ -425,10 +439,11 @@ Llama-3.1-405B, H100, 16-GPU inference nodes, distributed 128-GPU trainer nodes,
 | GPUs allocated | 134,320 of 1,500,000: more hardware cannot shorten a step below these floors |
 | `C_RL,max` | 2.6e26 (180 d), 1.0e27 (720 d) |
 
-So at the stock frontier decode (401 s) and the weight broadcast (406 s) nearly tie: lifting either
-alone barely moves the ceiling. The broadcast is set by `BW_WAN * c` (1 Gbps x 16) and `k_b`, decode by
-`BW_HBM` per node and `k_r`. The trainer's all-reduce only takes over if gradients are compressed less
-than ~32x (810 s at 16x, halving the ceiling), or once staleness has lifted both other floors.
+So at the stock frontier decode (401 s) and the weight broadcast (406 s) nearly tie. Lifting the broadcast raises the
+ceiling, since a second batch in generation (`k_r = 2`) then hides decode: 4.8e26 at 32x compression, 5.7e26 at 64x.
+Lifting decode alone helps less, through `k_b = 2`: 3.1e26 with 32-GPU nodes, 3.8e26 with 128. The broadcast is set by
+`BW_WAN * c` (1 Gbps x 16) and `k_b`, decode by `BW_HBM` per node and `k_r`. The trainer's all-reduce only takes over if
+gradients are compressed less than ~32x (810 s at 16x, halving the ceiling), or once the other two floors are lifted.
 
 ### Headline numbers
 
@@ -444,7 +459,7 @@ table A1, maximum `C_RL` by stock 2b / A3, decentralised vs centralised 2n-2q, t
 | Model | Llama-3.1-405B: `N_tot` 405B, `N_act` 401B, `L` 126, `D` 16,384, `n_q` 128, `n_kv` 8, `d_h` 128 |
 | Batch | 128 prompts x 512 responses = 65,536 (scaled per budget in the dashboard's per-target charts: 256 → 65,536 in x4 rungs) |
 | `P`, `R`, `c_v` | 1,000; 20,000; 0.5 |
-| `ω`, `k_b`, `k_r` | 1.5; 1; 1 (maximum staleness 1) |
+| `ω`, `k_b`, `k_r` | 1.5; 1; 1 (maximum staleness `k` = 2) |
 | Precision | BF16 weights/grads/KV; optimiser 4 B/param (Muon) |
 | `u_tr`, `u_inf`, `η_bw` | 0.40, 0.30, 0.85 |
 | GPU | H100: 989 TFLOP/s BF16, 80 GB, 3.35 TB/s, 700 W |

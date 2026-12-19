@@ -38,7 +38,7 @@ def _olmo(m, prompts, learner_gpus, actor_gpus, actor_tp, max_async, steps, publ
                   max_response_len=32768, n_steps_override=steps, oversample_override=1.0),
         # Minibatches 1 (Table 49); truncated importance sampling against vLLM logprobs -> no old-policy forward.
         algo=AlgoSpec(recomp_act=1, recomp_old=0, opt_steps=1, seqs_per_micro_per_gpu=1.0,
-                      k_broadcast=1, k_rollout=max_async),       # continuous batching + in-flight updates
+                      k_broadcast=1, k_rollout=max_async, staleness=max_async),   # continuous batching + in-flight updates
         train_hw=HWSpec(f"{learner_gpus} H100 learner (DeepSpeed)", n_nodes=learner_gpus // 8, gpus_per_node=8,
                         mfu=0.40, penalty_para=1.0, n_shard=learner_gpus, **node_hw("H100")),
         inf_hw=HWSpec(f"{actor_gpus} H100 actors (vLLM TP{actor_tp})", n_nodes=actor_gpus // actor_tp,

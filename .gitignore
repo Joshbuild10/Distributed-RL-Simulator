@@ -11,6 +11,7 @@ model_output.txt
 !analysis/fonts/OFL.txt
 # experiments: scripts, write-ups and small summaries are tracked; raw outputs are not
 experiments/*/raw/
+experiments/lag_schedule/
 experiments/response_lengths/*.json
 experiments/response_lengths/*.html
 experiments/response_lengths/.qwen_tokenizer.json

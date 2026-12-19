@@ -100,7 +100,7 @@ class SimResult:
     bottleneck: str
     n_steps: int
     t_total: float
-    policy_age: int          # max policy lag in steps = k_broadcast + k_rollout - 1 (0 on-policy)
+    policy_age: int          # maximum staleness in steps, AlgoSpec.max_lag (0 on-policy)
     flop_ratio: float
     gputime_ratio: float
     efficiency: Dict[str, float]
@@ -457,7 +457,11 @@ def simulate(s: Scenario) -> SimResult:
     #   >=1  off-policy -> inference runs >=1 step behind on stale weights, so update+broadcast OVERLAP
     #        generation (t_step = max). k_rollout > 1 additionally pipelines generation (in ro.t_rollout).
     if s.algo.k_broadcast >= 1:
-        t_step = max(stages.values())
+        # Version chain: one version's weights are broadcast, generated on and trained on in sequence, within
+        # k + 1 steps (k + 2 - k_b when only every k_b-th version is sent). Never binds at k >= 2 k_b + k_r - 1.
+        k_b, k_r = s.algo.k_broadcast, s.algo.k_rollout
+        t_chain = (t_bc * k_b + ro.t_rollout * k_r + t_verify + t_update) / (s.algo.max_lag + 2 - k_b)
+        t_step = max(*stages.values(), t_chain)
         mode = (f"overlapped (max lag {s.algo.max_lag:g}: k_broadcast {s.algo.k_broadcast:g}, "
                 f"k_rollout {s.algo.k_rollout:g}; max of stages)")
     else:
@@ -466,6 +470,8 @@ def simulate(s: Scenario) -> SimResult:
 
     # Calculates the longest (bottleneck) step
     bottleneck = max(stages, key=stages.get)
+    if s.algo.k_broadcast >= 1 and t_step > stages[bottleneck] * (1 + 1e-9):
+        bottleneck = "version chain"
     steps = n_steps(s)
     
     # Policy age in steps

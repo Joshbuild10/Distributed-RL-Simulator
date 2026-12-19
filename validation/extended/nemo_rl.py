@@ -15,7 +15,7 @@ Mapping a row to a Scenario (each choice is listed, with its evidence, in valida
   * GPUs, gen/train split, P x G, T-GBS, max length, vLLM TP*PP, activation checkpointing, FP8 gen/train and
     max trajectory age come from the recipe; on-policy rows are colocated (train and generate on the same GPUs).
   * opt_steps = G-GBS / T-GBS; recomp_old = 1 stands in for the reference-policy forward (KL penalty 0.01 in
-    every recipe); async rows: k_broadcast = 1, k_rollout = max trajectory age (so policy_age = age).
+    every recipe); async rows: k_broadcast = 1, k_rollout = staleness = max trajectory age (so policy_age = age).
   * MFU 0.40 train / 0.30 inference (the paper defaults), bw_eff 0.85, response-length cv 0.35 (assumed: only
     E[R^2] for attention reads), 400 GB/s in-cluster weight broadcast.
 Not modelled: Nemotron-3-Super-120B-A12B rows (hybrid Mamba-2/attention latent-MoE, HF model_type nemotron_h;
@@ -102,7 +102,8 @@ def scenario(row, rec, mfu_train=MFU_TRAIN, mfu_inf=MFU_INF, cv=CV, bw_eff=BW_EF
         algo=AlgoSpec(recomp_act=int(rec["act_ckpt"]), recomp_old=1, opt_steps=max(1, P * G // int(rec["train_gbs"])),
                       seqs_per_micro_per_gpu=1.0, b_weights_inf=1.0 if fp8_gen else 2.0,
                       tput_mult_inf=2.0 if fp8_gen else 1.0, tput_mult_train=2.0 if rec["train_fp8"] else 1.0,
-                      k_broadcast=1 if asy else 0, k_rollout=max(1, int(rec["max_age"])) if asy else 1),
+                      k_broadcast=1 if asy else 0, k_rollout=max(1, int(rec["max_age"])) if asy else 1,
+                      staleness=max(1, int(rec["max_age"])) if asy else None),
         train_hw=HWSpec("train", n_nodes=n_tr // gpn, gpus_per_node=gpn, mfu=mfu_train, penalty_para=1.0,
                         n_shard=n_tr, **node_hw(gpu, gpn)),
         inf_hw=HWSpec("inf", n_nodes=n_in // eng, gpus_per_node=eng, mfu=mfu_inf, bw_eff=bw_eff, **node_hw(gpu, eng)),
@@ -127,8 +128,7 @@ def predict(row, rec, expert_touch=True, **kw):
         sc = replace(sc, model=replace(sc.model, p_routed=0.0, n_experts=0, experts_per_tok=0))
     r = model.simulate(sc)
     stages = {"rollout": r.ro.t_rollout + r.t_verify, "update": r.t_update, "broadcast": r.t_bc}
-    t = max(stages.values()) if sc.algo.k_broadcast >= 1 else sum(stages.values())
-    return t, max(stages, key=stages.get), r
+    return r.t_step, max(stages, key=stages.get), r
 
 
 def mc(row, rec, n=300, seed=0):

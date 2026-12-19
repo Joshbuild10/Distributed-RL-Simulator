@@ -3,11 +3,11 @@ Section 2 -- feasibility of the decentralised threat model: what each RL budget 
 can do, and which levers move it.
 """
 from feasibility import (BASELINE_BATCH, BATCH_SWEEP, HBM_MULTS, HIGH_BATCH, HIGH_END_GPUS,
-                         MODELS, POLICY_THRESHOLDS, batch_split, node_gpus_tpp_cap, optimal_split,
+                         MODELS, POLICY_THRESHOLDS, batch_split, min_wall_full_stock, node_gpus_tpp_cap,
                          per_step_flop, smallest_fitting_gpu, total_time, with_cfg)
 from ..scenarios import BATCH_MODES, REFERENCE_C_RL, TARGETS, scenario
 from ..spec import Fig, fmt_count, register, stock_label, tex_sci
-from ..sweep import max_compute, min_gpus, required_link, sweep
+from ..sweep import best_split, max_compute, min_gpus, required_link, sweep
 
 WINDOWS = (30, 90, 180, 720)
 STOCKS = (64, 128, 1_024, 10_000, 100_000, 1_000_000)
@@ -61,19 +61,20 @@ def max_compute_by_stock(opts):
 def tornado(opts):
     import pandas as pd
     cfg = scenario(opts, target_c_rl=REFERENCE_C_RL)
-    tt, _, _, r, _ = optimal_split(cfg, SENS_GPUS)
-    s = r.scenario
+    base = best_split(with_cfg(cfg, stock_gpus=SENS_GPUS), min_wall_full_stock, lambda sol: sol["tt"])["result"]
+    tt, s = base["tt"], base["r"].scenario
     n_tr, n_inf = s.train_hw.n_nodes * s.train_hw.gpus_per_node, s.inf_hw.n_nodes * s.inf_hw.gpus_per_node
     levers = {"WAN bandwidth": "wan_mbps", "compression": "compression", "HBM bandwidth": "inf_bw_mult",
               "HBM capacity": "hbm_mult", "inference FLOP": "mfu_inf", "training FLOP": "mfu_train",
               "E[R] length": "er"}
-    rows = []
-    for name, fld in levers.items():
-        lo = total_time(with_cfg(cfg, **{fld: getattr(cfg, fld) * 0.5}), n_tr, n_inf)[0]
-        hi = total_time(with_cfg(cfg, **{fld: getattr(cfg, fld) * 2.0}), n_tr, n_inf)[0]
-        rows.append(dict(lever=name, lo=lo / tt, hi=hi / tt))
-    rows.append(dict(lever="GPU budget", lo=total_time(cfg, n_tr * .5, n_inf * .5)[0] / tt,
-                     hi=total_time(cfg, n_tr * 2, n_inf * 2)[0] / tt))
+
+    def wall(c, scale=1):                        # the cluster is fixed; its schedule can still adapt
+        best = best_split(c, lambda c: total_time(c, n_tr * scale, n_inf * scale)[0], lambda t: t)
+        return best["result"] / tt if best else float("inf")
+
+    rows = [dict(lever=name, lo=wall(with_cfg(cfg, **{fld: getattr(cfg, fld) * 0.5})),
+                 hi=wall(with_cfg(cfg, **{fld: getattr(cfg, fld) * 2.0}))) for name, fld in levers.items()]
+    rows.append(dict(lever="GPU budget", lo=wall(cfg, .5), hi=wall(cfg, 2)))
     data = pd.DataFrame(rows)
     data["swing"] = data[["lo", "hi"]].max(axis=1) / data[["lo", "hi"]].min(axis=1)
     data = data.sort_values("swing", ascending=False)
@@ -82,7 +83,7 @@ def tornado(opts):
                      f"{n_tr + n_inf:,}-GPU cluster held fixed, base {tt / 86400:.0f} d)",
                "tornado", data, x="lever", xlabel="wall-clock relative to base", labels=("lever x0.5", "lever x2"),
                caption="Each physics lever halved and doubled with the cluster's trainer and inference GPU counts "
-                       "held fixed; GPU budget scales both counts.")
+                       "held fixed and the staleness budget re-split; GPU budget scales both counts.")
 
 
 @register("cross_model", "2")
@@ -152,7 +153,8 @@ def required_link_fig(opts):
                series="target", fmt="rate", ylabel="link x compression (Mbps)", x_fmt=lambda m: MSHORT.get(m, m),
                series_fmt=lambda t: t,
                caption="The slower of the weight broadcast and the trainer's gradient all-reduce, quoted at the "
-                       "broadcast's 1x so a real compression factor divides it.")
+                       "broadcast's 1x so a real compression factor divides it. One broadcast and one batch in "
+                       "generation per step (full overlap).")
 
 
 @register("batch_size", "2")

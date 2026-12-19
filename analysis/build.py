@@ -57,6 +57,7 @@ def build(names, opts, out, theme="light", paper=True, workers=None, font_scale=
     for sec, fid, _, _, name, dt, drawn in done:
         print(f"  {fid:<4} {name:<28} {dt:5.1f}s{'  (unchanged)' if drawn is False else ''}")
     lines = config_lines(scenario(opts))
+    lines.append("charts: each run re-splits the max lag between k_rollout and k_broadcast, unless either is set")
     lines.append(f"batch mode: {opts.batch_mode} -- {BATCH_MODES[opts.batch_mode]}")
     if opts.batch_mode != "flat":
         lines.append("  per target: " + ", ".join(

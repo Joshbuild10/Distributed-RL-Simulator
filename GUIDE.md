@@ -42,7 +42,7 @@ list` names the figures and tables. Use a separate `--out` so you don't overwrit
 | inference node size / trainer node size | `gpus_per_node`, `train_gpus_per_node` | 16, 128 |
 | WAN link (Mbps), broadcast compression | `wan_mbps`, `compression` | 1000, 16 |
 | distributed trainer, gradient compression | `train_distributed`, `grad_compression` | true, 150 |
-| staleness: broadcast interval, rollout pipelining depth (max lag = sum − 1) | `k_broadcast`, `k_rollout` | 1, 1 |
+| staleness: broadcast interval, rollout pipelining depth, maximum lag (unset = 2 × `k_broadcast` + `k_rollout` − 1, so 2) | `k_broadcast`, `k_rollout`, `staleness` | 1, 1, unset |
 | response length, its CV, oversampling | `er`, `er_cv`, `omega` | 20000, 0.5, 1.5 |
 | batch | `prompts_per_batch`, `responses_per_prompt` | 128, 512 (but see `--batch-mode`) |
 | MFU | `mfu_train`, `mfu_inf` | 0.40, 0.30 |
@@ -69,7 +69,7 @@ steps_and_c_rl(op, 180 * 86400)              # (steps, max C_RL) for that stock 
 ```
 
 `with_cfg(cfg, **changes)` copies a config with fields changed. `best_lag_split(cfg, k)` tries every
-`(k_rollout, k_broadcast)` with max lag `k` at the max-compute operating point and returns the fastest
+`(k_rollout, k_broadcast)` with max lag `k` at the max-compute operating point and returns the fastest, ties to the simplest
 (`["result"]` is the operating point; pass `solve=`/`score=` for another objective). `simulate(cfg.build(n_train_gpus,
 n_inf_gpus))` from `model.py` gives the full per-stage breakdown of one step.
 
@@ -125,8 +125,10 @@ def fast_link_gpus(opts):
 - Kinds: `bars` (grouped; `log`, `refs` for dashed reference lines, `inner` for text in the bars),
   `heatmap`, `tornado`, `hbars`, `multiples`, `lines` (numeric x on a log axis; `guides` for dashed
   reference curves such as a roofline's walls, `marks` for labelled points; see 2v).
-- `max_compute_lag(cfg, stock, window_d, max_lag)` is `max_compute` with a lag budget spent at its best
-  `(k_rollout, k_broadcast)` split (2w, 2x).
+- `min_gpus` and `max_compute` spend the config's maximum staleness (2 by default, `--set staleness=4` to change
+  it) at its best `(k_rollout, k_broadcast)` split, reported in those two columns. Setting either one yourself
+  (`--set k_rollout=2`), or `k_broadcast=0` for on-policy, keeps your values. `required_link` uses the config's own.
+- `max_compute_lag(cfg, stock, window_d, max_lag)` is `max_compute` at another maximum staleness (2w, 2x).
 - A table returns `Table(id, title, dataframe, caption=...)` instead.
 
 Then `python -m analysis build fast_link_gpus`, and `python -m analysis build` to refresh the
@@ -157,7 +159,7 @@ Seconds: solver invariants on a sample of configs, the 13 golden headline number
 python -m pytest --full
 ```
 
-About 5 minutes: the 864-point invariant gate with penalties off, async and relay, a check that
+About 15 minutes (most of it the lag charts 2w/2x re-solved under each config): the 864-point invariant gate with penalties off, async and relay, a check that
 every `results/tables/*.csv` matches what the code produces now, the explorer run headlessly
 (default settings and a model that misses most windows), and every figure rendered under five
 contrasting configs with no overlapping or off-figure text (`tests/test_render.py`; add a config there
@@ -177,4 +179,4 @@ when you mean the model to.
 
 `.cache/` holds solver results (keyed by a hash of the model code, so editing the model invalidates
 them) and a fingerprint of every drawn figure (so unchanged figures are skipped). Deleting it is
-always safe; the next build just takes ~1 minute.
+always safe; the next build just takes 2-3 minutes.

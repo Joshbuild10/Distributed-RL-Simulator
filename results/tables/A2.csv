@@ -12,15 +12,15 @@ o1,1.0e+23,500k,no-fit,,,,,,,,,,,
 o3,1.0e+24,1k,yes,304,0.02%,84:16,31.6k,148 d,$2.16M,broadcast,7 min,4 min,7 min,7 min
 o3,1.0e+24,10k,yes,288,0.02%,44:56,4.82k,170 d,$2.35M,update,51 min,51 min,50 min,7 min
 o3,1.0e+24,50k,yes,736,0.05%,17:83,822,180 d,$6.35M,rollout+verify,5.2 h,4.9 h,5.2 h,7 min
-o3,1.0e+24,100k,yes,"1,248",0.08%,10:90,333,174 d,$10.5M,rollout+verify,12.6 h,12.0 h,12.6 h,7 min
+o3,1.0e+24,100k,yes,"1,232",0.08%,10:90,333,178 d,$10.5M,rollout+verify,12.8 h,12.0 h,12.8 h,7 min
 o3,1.0e+24,500k,no-fit,,,,,,,,,,,
-Grok-3-Reasoning,2.5e+25,1k,NO*,960*,0.06%,80:20,198k,928 d,-,broadcast,7 min,6 min,7 min,7 min
+Grok-3-Reasoning,2.5e+25,1k,NO*,"15,440*",1.03%,21:79,198k,586 d,-,version chain,4 min,86.9 s,10.7 s,3 min
 Grok-3-Reasoning,2.5e+25,10k,yes,"7,456",0.50%,41:59,30.1k,177 d,$63.4M,update,8 min,8 min,7 min,7 min
-Grok-3-Reasoning,2.5e+25,50k,yes,"22,400",1.49%,14:86,5.14k,180 d,$194M,rollout+verify,50 min,49 min,50 min,7 min
-Grok-3-Reasoning,2.5e+25,100k,yes,"35,840",2.39%,9:91,2.08k,173 d,$298M,update,2.0 h,2.0 h,1.7 h,7 min
+Grok-3-Reasoning,2.5e+25,50k,yes,"20,560",1.37%,15:85,5.14k,174 d,$172M,update,49 min,49 min,44 min,7 min
+Grok-3-Reasoning,2.5e+25,100k,yes,"31,168",2.08%,10:90,2.08k,177 d,$264M,version chain,2.0 h,2.0 h,2.0 h,7 min
 Grok-3-Reasoning,2.5e+25,500k,no-fit,,,,,,,,,,,
-Grok-4,2.5e+26,1k,NO*,"3,440*",0.23%,78:22,495k,6 y,-,broadcast,7 min,7 min,7 min,7 min
-Grok-4,2.5e+26,10k,NO*,"43,184*",2.88%,36:64,75.3k,354 d,-,rollout+verify,7 min,7 min,7 min,7 min
+Grok-4,2.5e+26,1k,NO*,"1,255,792*",83.72%,1:99,495k,4 y,-,version chain,4 min,86.9 s,13.8 s,3 min
+Grok-4,2.5e+26,10k,NO*,"645,040*",43.00%,12:88,75.3k,296 d,-,version chain,6 min,86.9 s,95.7 s,3 min
 Grok-4,2.5e+26,50k,yes,"204,464",13.63%,15:85,12.8k,180 d,$1.77e+03M,update,20 min,20 min,18 min,7 min
-Grok-4,2.5e+26,100k,yes,"422,912",28.19%,7:93,5.21k,179 d,$3.64e+03M,update,50 min,50 min,34 min,7 min
+Grok-4,2.5e+26,100k,yes,"379,520",25.30%,9:91,5.21k,180 d,$3.28e+03M,rollout+verify,50 min,43 min,50 min,7 min
 Grok-4,2.5e+26,500k,no-fit,,,,,,,,,,,

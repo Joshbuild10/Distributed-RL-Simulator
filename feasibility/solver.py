@@ -68,8 +68,9 @@ def _tp_candidates(cfg):
     return out
 
 
-def _min_gpus_at_tp(cfg, roll_b, upd_b, stock, tp, tsb):
-    """min_gpus_for_tsb at ONE serving-group size, against per-stage budgets. See that docstring."""
+def _min_gpus_at_tp(cfg, roll_b, upd_b, stock, tp, tsb, probes):
+    """min_gpus_for_tsb at ONE serving-group size, against per-stage budgets. See that docstring.
+    probes caches the inference sizes tried, {(tp, GPUs): stats}: they don't depend on any budget."""
     step = GPU_STEP
     per_gpu_flops = GPUS[cfg.gpu]["flops"] * cfg.mfu_train
     r16 = lambda x: -(-int(math.ceil(x)) // step) * step   # round up to a whole GPU_STEP
@@ -77,12 +78,12 @@ def _min_gpus_at_tp(cfg, roll_b, upd_b, stock, tp, tsb):
     inf_min = step if tp == 1 else grp
 
     def probe(n_inf):                                      # stage times here are trainer-independent
-        r = simulate(cfg.build(cfg.train_gpus_per_node, n_inf, tp))
-        if not r.ro.model_fits:
-            return None
-        pgh = r.scenario.train_hw.node_hbm / r.scenario.train_hw.gpus_per_node
-        return dict(roll=r.stages["rollout+verify"],
-                    mem_floor=r16(r.mem.total / pgh), c_update=r.tc.c_update)
+        if (tp, n_inf) not in probes:
+            r = simulate(cfg.build(cfg.train_gpus_per_node, n_inf, tp))
+            pgh = r.scenario.train_hw.node_hbm / r.scenario.train_hw.gpus_per_node
+            probes[tp, n_inf] = None if not r.ro.model_fits else dict(
+                roll=r.stages["rollout+verify"], mem_floor=r16(r.mem.total / pgh), c_update=r.tc.c_update)
+        return probes[tp, n_inf]
 
     # build() sizes a single node from the GPU count, so the smallest probe can be a node too small
     # to hold the weights even when a full one would. Walk the floor up instead of calling the whole
@@ -135,17 +136,20 @@ def _min_gpus_at_tp(cfg, roll_b, upd_b, stock, tp, tsb):
 #   k_broadcast >= 1 (off-policy, overlapped) -- t_step = max(stages), so rollout and update EACH get the
 #           whole budget and the broadcast just has to fit under it too (model.py already divides the
 #           per-step broadcast by k_broadcast, and the per-step rollout by k_rollout, so both only relax checks).
+#           Below full overlap (cfg.staleness) the version chain adds the stages up as well, so what the broadcast
+#           leaves of its budget is also swept between rollout and update.
 #   k_broadcast = 0  (on-policy, serial)      -- t_step = SUM(stages), so the budget must be PARTITIONED. The
 #           broadcast is GPU-independent and comes off the top; the remainder is swept between the two
 #           compute stages, since which of them is cheaper to speed up varies by config.
 SERIAL_SPLITS = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
+CHAIN_SPLITS = tuple(i / 20 for i in range(1, 20))
 
 
-def min_gpus_for_tsb(cfg, tsb, budget=None):
+def min_gpus_for_tsb(cfg, tsb, budget=None, probes=None):
     """Smallest (trainer, inference) GPU counts whose step fits the per-step budget tsb.
     Inference: min GPUs with rollout+verify <= its budget (bisection; rollout falls with inference).
     Trainer:   min GPUs with update <= its budget, floored at the replica's one-node memory fit.
-    Tries every allowed serving-group size (and, when serial, every budget split) and keeps the
+    Tries every allowed serving-group size (and, when stages add up, every budget split) and keeps the
     cheapest, so tp only rises when a bigger group actually buys hardware. -> dict(n_train, n_inf,
     tp, gpus, tt, r), or None if tsb is unreachable inside `budget` (default cfg.stock_gpus)."""
     if not (tsb > 0 and math.isfinite(tsb)):
@@ -156,15 +160,21 @@ def min_gpus_for_tsb(cfg, tsb, budget=None):
         if bc > tsb:
             return None                                    # broadcast floor alone busts the budget
         splits = [(tsb, tsb)]
+        k_b, k_r = cfg.k_broadcast, cfg.k_rollout
+        if cfg.staleness is not None and cfg.staleness < 2 * k_b + k_r - 1:      # the version chain can bind
+            avail = (cfg.staleness + 2 - k_b) * tsb - bc * k_b
+            if avail <= 0:
+                return None
+            splits += [(min(tsb, a * avail / k_r), min(tsb, (1 - a) * avail)) for a in CHAIN_SPLITS]
     else:
         rem = tsb - bc
         if rem <= 0:
             return None
         splits = [(a * rem, (1 - a) * rem) for a in SERIAL_SPLITS]
-    best = None
+    best, probes = None, {} if probes is None else probes
     for tp in _tp_candidates(cfg):
         for roll_b, upd_b in splits:
-            sol = _min_gpus_at_tp(cfg, roll_b, upd_b, stock, tp, tsb)
+            sol = _min_gpus_at_tp(cfg, roll_b, upd_b, stock, tp, tsb, probes)
             if sol is not None and (best is None or sol["gpus"] < best["gpus"]):
                 best = sol
     return best
@@ -190,9 +200,9 @@ def optimal_split(cfg, total_gpus):
     # serial (k_broadcast=0) composition the budget is partitioned over SERIAL_SPLITS, which cannot land on an
     # exact stage boundary. Relax hi until it IS reproducible rather than declaring the config
     # unaffordable -- the bisection below then refines back down. No-op when k_broadcast >= 1.
-    best, relax = None, 0
+    best, relax, probes = None, 0, {}                      # probes: shared by every step of the bisection
     while best is None and relax < 8:
-        best = min_gpus_for_tsb(cfg, hi, budget=total_gpus)
+        best = min_gpus_for_tsb(cfg, hi, total_gpus, probes)
         if best is None:
             hi *= 2; relax += 1
     if best is None:
@@ -200,7 +210,7 @@ def optimal_split(cfg, total_gpus):
     lo = 0.0
     while hi - lo > max(hi * TSB_TOL, 1e-9):
         mid = 0.5 * (lo + hi)
-        sol = min_gpus_for_tsb(cfg, mid, budget=total_gpus)
+        sol = min_gpus_for_tsb(cfg, mid, total_gpus, probes)
         if sol is not None:
             hi, best = mid, sol
         else:
@@ -365,28 +375,31 @@ def steps_and_c_rl(op, window_s):
 # Staleness budget
 # ---------------------------------------------------------------------------
 # Papers bound the MAXIMUM lag of a trained token (AReaL's eta, prime-rl's max_staleness), counted from the
-# policy version its response started on. A broadcast interval k_broadcast and a rollout pipeline k_rollout
-# deep both spend that budget: max lag = k_broadcast + k_rollout - 1. best_lag_split spends it where it buys
-# the most.
+# policy version its response started on. Delivering the weights, a broadcast interval k_broadcast and a rollout
+# pipeline k_rollout deep all spend that budget: every stage overlaps at k = 2 k_broadcast + k_rollout - 1.
+# best_lag_split spends it where it buys the most.
 def lag_splits(max_lag):
-    """Every (k_rollout, k_broadcast) whose max lag k_broadcast + k_rollout - 1 equals max_lag (an integer >= 1)."""
+    """Every (k_rollout, k_broadcast) worth trying at staleness max_lag (an integer >= 1): from full overlap
+    (k = 2 k_broadcast + k_rollout - 1) up to the most batches the version chain allows (k + 2 - k_broadcast).
+    k_broadcast stops at k / 2 + 1: past that, the chain loses at least what the broadcast gains."""
     k = int(max_lag)
     if k < 1 or k != max_lag:
         raise ValueError(f"max_lag must be an integer >= 1, got {max_lag}")
-    return [(kr, k + 1 - kr) for kr in range(1, k + 1)]
+    return [(kr, kb) for kb in range(1, k // 2 + 2) for kr in range(max(1, k + 1 - 2 * kb), k + 3 - kb)]
 
 
 def best_lag_split(cfg, max_lag, solve=max_compute_operating_point, score=lambda op: op["t_step"]):
     """Try every split of a max-lag budget and keep the best. solve(cfg) -> result or None (unrunnable);
     score(result) -> lower is better. Default: the max-compute operating point at cfg.stock_gpus, scored by
     step time (per-step FLOP does not depend on the split, so the shortest step spends the most compute).
+    A later split must win by more than the solver's tolerance, so ties keep the simplest one.
     -> dict(k_rollout, k_broadcast, result, tried=[(k_rollout, k_broadcast, score or None), ...]), or None."""
     best, tried = None, []
     for kr, kb in lag_splits(max_lag):
-        res = solve(with_cfg(cfg, k_rollout=kr, k_broadcast=kb))
+        res = solve(with_cfg(cfg, k_rollout=kr, k_broadcast=kb, staleness=max_lag))
         sc = score(res) if res is not None else None
         tried.append((kr, kb, sc))
-        if sc is not None and math.isfinite(sc) and (best is None or sc < best[2]):
+        if sc is not None and math.isfinite(sc) and (best is None or sc < best[2] * (1 - TSB_TOL)):
             best = (kr, kb, sc, res)
     if best is None:
         return None

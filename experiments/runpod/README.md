@@ -12,6 +12,8 @@ experiments/runpod/
   runs.py            the run registry (edit runs here, nowhere else)
   analyse.py         laptop: plan / predict / compare / decode / latency / split / stages / moebench /
                      moewidth / summary / archive
+  chain_measured.py  laptop: the version-chain step time against the archived run timers
+  chain_replay.py    laptop: the same formula against a simulated schedule (~20 s)
   pod/               copied to the pod
     RL runs:         bootstrap, run_rl, nemo_cfg, queue, overnight, night_k, progress, pack, gpu_log,
                      export_tb, extract_lengths, stop_pod, terminate_self

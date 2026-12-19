@@ -154,7 +154,7 @@ def primerl_paper() -> Scenario:
                   max_response_len=16384 - 100, n_steps_override=160,
                   oversample_override=1.35, prefix_caching=True),
         algo=AlgoSpec(b_optimiser=8.0, recomp_act=1, recomp_old=0, opt_steps=1,
-                      seqs_per_micro_per_gpu=1.0),
+                      seqs_per_micro_per_gpu=1.0, staleness=1),     # async_level=1
         train_hw=HWSpec("1x8 H200 trainer", n_nodes=1, gpus_per_node=8, mfu=0.3846,
                         penalty_para=1.00, n_shard=8, **H200_NODE),
         inf_hw=HWSpec("4x TP=4 vLLM replicas (16 H200)", n_nodes=4, gpus_per_node=4,

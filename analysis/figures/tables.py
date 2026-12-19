@@ -12,7 +12,7 @@ from feasibility import (GPUS, HIGH_END_GPUS, MODELS, min_wall_full_stock,
 from validation.uncertainty import ER_PCT, MC_DRAWS, MFU_INF_RANGE
 from ..scenarios import BATCH_MODES, TARGETS, scenario
 from ..spec import Table, fmt_count, fmt_duration, fmt_ratio, register
-from ..sweep import max_compute, min_gpus
+from ..sweep import best_split, max_compute, min_gpus
 from .feasibility import ER_POINTS, H100_EQUIV, STOCKS, WINDOWS
 from .lengths import CENSOR_WARN, DOMAIN_MODELS, DOMAINS, QWEN, _stats
 from .validation import anchors
@@ -157,7 +157,7 @@ def table_latency_wall(opts):
         for mult in (1, 4, 16):
             p = cfg.prompts_per_batch * mult
             run = with_cfg(cfg, prompts_per_batch=p)
-            sol = min_wall_full_stock(run)
+            sol = best_split(run, min_wall_full_stock, lambda s: s["tt"])["result"]
             rows.append({"target": t, "C_RL": f"{c:.1e}",
                          "batch": f"{fmt_count(p * cfg.responses_per_prompt)} ({p}x{cfg.responses_per_prompt})",
                          "steps": fmt_count(n_steps(run)), "per-step floor": fmt_duration(sol["r"].t_step) if sol["r"] else "no-fit",

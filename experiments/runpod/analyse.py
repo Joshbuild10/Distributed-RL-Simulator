@@ -8,7 +8,7 @@ command reads when runs/ is absent (e.g. a fresh clone).
     python experiments/runpod/analyse.py compare <id>             # measured vs predicted, per stage
     python experiments/runpod/analyse.py decode                   # E1a vLLM sweep vs the decode roofline
     python experiments/runpod/analyse.py latency                  # small-batch ms/token + fit, speculative decoding
-    python experiments/runpod/analyse.py ceiling                  # the paper's k=1 ceiling at the measured efficiencies
+    python experiments/runpod/analyse.py ceiling                  # the paper's ceiling (k=2) at the measured efficiencies
     python experiments/runpod/analyse.py split                    # measured step vs gen:train split, vs the solver
     python experiments/runpod/analyse.py summary                  # every compared run in one table
     python experiments/runpod/analyse.py stages                   # every stage of every run, measured vs model
@@ -148,6 +148,7 @@ def scenario(run: runs.Run, er: float, cv: float = CV, mfu_train=MFU_TRAIN, mfu_
         algo=AlgoSpec(recomp_act=ckpt, recomp_old=1, opt_steps=max(1, P * G // gbs), seqs_per_micro_per_gpu=1.0,
                       k_broadcast=0 if getattr(run, "sync", False) else 1,
                       k_rollout=1 if getattr(run, "sync", False) else max(1, run.max_age),
+                      staleness=None if getattr(run, "sync", False) else max(1, run.max_age),
                       # FP8 rollout: 1-byte weights, 2x tensor throughput (as validation/extended/nemo_rl.py maps it)
                       **(dict(b_weights_inf=1.0, tput_mult_inf=2.0) if getattr(run, "gen_precision", None) == "fp8" else {}),
                       # FP8 KV cache: 1-byte KV; FP8 training: 2x trainer throughput (the paper's assumptions)
@@ -581,12 +582,15 @@ def fit_tpot(recs):
 
 
 def cmd_ceiling(a):
-    """The paper's k = 1 ceiling (Llama-3.1-405B, 180 d, flat 128 x 512 batch, 1 Gbps, 16x) re-solved at the
+    """The paper's ceiling (Llama-3.1-405B, 180 d, flat 128 x 512 batch, 1 Gbps, 16x) re-solved at the
     measured efficiencies, through the solver's own knobs: decode efficiency as `inf_bw_mult` (relative to the
     model's bw_eff 0.85 with no TP latency), speculative decoding as a further x2 on it, WAN goodput as a
-    fraction of the link, FP8 as 1-byte weights and KV with 2x compute."""
-    from analysis.scenarios import scenario, Options
-    from feasibility.solver import max_compute_operating_point, steps_and_c_rl
+    fraction of the link, FP8 as 1-byte weights and KV with 2x compute. Maximum staleness k = 2 (and k = 1 for
+    comparison), each at its best (k_rollout, k_broadcast) split; the last column is the GPUs for Grok-4 scale."""
+    from analysis.scenarios import scenario, Options, TARGETS
+    from feasibility.solver import best_lag_split, evaluate, steps_and_c_rl
+    from feasibility.config import with_cfg
+    window = 180 * 86400
     opts = Options(batch_mode="flat")
     cases = [("modelled (paper default)", {}),
              ("trainer MFU 0.30 (unchanged ceiling)", dict(mfu_train=0.30)),
@@ -598,12 +602,19 @@ def cmd_ceiling(a):
     cases += [("FP8 as modelled", fp8)]
     cases += [(f"FP8, decode x{m} of the FP8 model", {**fp8, "inf_bw_mult": m}) for m in (0.54, 0.41)]
     cases += [(f"FP8, decode x{m} + spec x2", {**fp8, "inf_bw_mult": 2 * m}) for m in (0.54, 0.41)]
-    print(f"{'case':<42}{'ceiling':>10}{'step s':>8}{'rollout':>9}{'bcast':>7}{'update':>8}  binds")
+    cases += [(f"WAN goodput {u}", dict(wan_mbps=1000 * u)) for u in (0.72, 0.88)]
+    print(f"{'case':<42}{'k=2':>9}{'GPUs':>7}{'step s':>8}{'rollout':>9}{'bcast':>7}{'update':>8}  {'k_r,k_b':<9}{'binds':<16}"
+          f"{'k=1':>9}  GPUs for 2.5e26")
     for label, over in cases:
-        op = max_compute_operating_point(scenario(opts, "decentralised", **over))
-        _, c = steps_and_c_rl(op, 180 * 86400)
-        print(f"{label:<42}{c:>10.3g}{op['t_step']:>8.0f}{op['t_rollout']:>9.0f}{op['t_broadcast']:>7.0f}"
-              f"{op['t_update']:>8.0f}  {op['bottleneck']}")
+        cfg = scenario(opts, "decentralised", **over)
+        two, one = best_lag_split(cfg, 2), best_lag_split(cfg, 1)
+        op = two["result"]
+        c2, c1 = (steps_and_c_rl(b["result"], window)[1] for b in (two, one))
+        grok = best_lag_split(with_cfg(cfg, target_c_rl=TARGETS["Grok-4"]), 2, solve=lambda c: evaluate(c, window),
+                              score=lambda e: e["gpus"] if e["feasible"] else float("inf"))
+        print(f"{label:<42}{c2:>9.3g}{op['gpus'] / 1e3:>6.0f}k{op['t_step']:>8.0f}{op['t_rollout']:>9.0f}{op['t_broadcast']:>7.0f}"
+              f"{op['t_update']:>8.0f}  {two['k_rollout']},{two['k_broadcast']:<7}{op['bottleneck']:<16}{c1:>9.3g}  "
+              f"{format(grok['result']['gpus'], ',') if grok else 'out of reach'}")
     print("\ndecode multipliers: x0.72-0.80 = the batch-1 fit at TP16 with intra-node all-reduce cost, x0.5-0.67 = 2-3x "
           "that cost across nodes (`latency`); FP8 x0.41-0.54 = the FP8 fit against the model's FP8 time. Update tracks "
           "the step because the solver sizes the trainer to the binding stage.")

@@ -223,6 +223,8 @@ class AlgoSpec:
                                         #   takes the full generation time, but one completes every 1/k_rollout of it, at the
                                         #   cost of k_rollout x the sequences in flight (KV memory, then inference nodes).
                                         #   Needs an off-policy step (k_broadcast >= 1).
+    staleness: Optional[float] = None   # Maximum staleness k. None = 2 k_broadcast + k_rollout - 1, where every stage fully
+                                        #   overlaps. Below that the version chain can set the step (see model.simulate).
     include_attention: bool = True      # Add the compute for dot-product attention terms
     causal_attention: bool = True      # Whether the LM uses causal self attention or not to reduce FLOPs
     #   "peak"     -- KV cache allocated for a max-context sequence (giving a conservative lower bound on concurrency)
@@ -234,13 +236,18 @@ class AlgoSpec:
             raise ValueError(f"k_rollout must be >= 1, got {self.k_rollout}")
         if self.k_broadcast < 1 and self.k_rollout != 1:
             raise ValueError("rollout pipelining (k_rollout > 1) needs an off-policy step (k_broadcast >= 1)")
+        if self.staleness is not None and self.k_broadcast >= 1 and self.staleness < self.k_broadcast + self.k_rollout - 2:
+            raise ValueError(f"staleness must be >= k_broadcast + k_rollout - 2, got {self.staleness}")
 
     @property
     def max_lag(self) -> float:
         """Largest policy lag of a trained token, in steps: the trainer's version minus the version its
         response started on (AReaL's staleness bound eta, prime-rl's max_staleness). 0 when on-policy.
-        A response starts on weights up to k_broadcast - 1 steps old and is trained k_rollout steps later."""
-        return 0.0 if self.k_broadcast < 1 else self.k_broadcast + self.k_rollout - 1
+        With every stage overlapped, a version takes k_broadcast steps to arrive, serves k_broadcast batches, and
+        each batch spends k_rollout steps in generation and one in the update."""
+        if self.k_broadcast < 1:
+            return 0.0
+        return 2 * self.k_broadcast + self.k_rollout - 1 if self.staleness is None else self.staleness
 
     @property
     def causal_coef(self) -> float:
