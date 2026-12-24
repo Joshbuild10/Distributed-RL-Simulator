@@ -55,9 +55,9 @@ BW_HBM = η_bw  * BW_HBM^pk        (code: bw * bw_eff)
 ## 1. Step and run time
 
 ```
-T_step = max(T_roll / k_r + T_ver,  T_upd,  T_bc / k_b,  T_chain)     k_b >= 1  (off-policy, overlapped)
+T_step = max(T_roll / k_r + T_ver,  T_upd,  T_bc / k_b,  T_stale)     k_b >= 1  (off-policy, overlapped)
 T_step = T_roll + T_ver + T_upd + T_bc                                k_b = 0   (on-policy, serial)
-T_chain = (T_bc + T_roll + T_ver + T_upd) / (k + 2 - k_b)
+T_stale = (T_bc + T_roll + T_ver + T_upd) / (k + 2 - k_b)
 T_run  = N_steps * T_step
 ```
 - `T_roll` is the time to generate all `k_r` batches in flight (§3), so one batch completes every
@@ -65,14 +65,15 @@ T_run  = N_steps * T_step
   happen inside the stage functions: `RolloutTerms.t_rollout` is already `T_roll / k_r`, and
   `broadcast_time` already returns `T_bc / max(k_b, 1)`.
 - `T_ver` is not divided by `k_r`: pipelining adds no verifier capacity.
-- `T_chain` is the version chain. Stages overlap across *different* versions, but one version's weights must be
-  broadcast, generated on and trained on in that order, within the staleness budget. At `k_b = 1` that is three
-  stages in `k + 1` steps. At `k_b > 1` a version serves `k_b` batches, and the last one waits `k_b - 1` steps for
-  its turn, hence `k + 2 - k_b` (never too fast; a few % slow on average below full overlap).
+- `T_stale` is the staleness limit (`t_chain`, the "version chain", in the code). Stages overlap across
+  *different* versions, but one version's weights must be broadcast, generated on and trained on in that order,
+  within the staleness budget. At `k_b = 1` that is three stages in `k + 1` steps. At `k_b > 1` a version serves
+  `k_b` batches, and the last one waits `k_b - 1` steps for its turn, hence `k + 2 - k_b` (never too fast; a few %
+  slow on average below full overlap).
 - **Full overlap** needs `k_b` steps to deliver, up to `k_b - 1` waiting, `k_r` generating and 1 updating: `2 k_b + k_r`
-  steps, or `k = 2 k_b + k_r - 1`. `T_chain` never binds there, so the step is the max of the stages. At the default
+  steps, or `k = 2 k_b + k_r - 1`. `T_stale` never binds there, so the step is the max of the stages. At the default
   `k_b = k_r = 1` this is `k = 2`.
-- Bottleneck = the stage with the largest time, or "version chain" when `T_chain` exceeds them all. At `k_b = 0` it
+- Bottleneck = the stage with the largest time, or "version chain" when `T_stale` exceeds them all. At `k_b = 0` it
   is still reported, but every stage adds.
 - `N_steps` comes from the dataset when simulating a published run:
   `N_steps = ceil(N_prompts / prompts_per_batch) * N_epochs`. In the feasibility study it comes from
@@ -299,37 +300,28 @@ T_run(GPUs_tr, GPUs_inf, t) = N_steps * T_step,   or ∞ if !model_fits or !fits
 
 ## 8. Solver (`feasibility/solver.py`)
 
-One routine sizes everything, so the two solvers built on it cannot disagree.
-
-**`min_gpus_for_tsb(τ)`** — smallest cluster whose step fits a per-step time budget `τ`:
+An allocation is a trainer size and an inference size: multiples of 16 GPUs inside one node, then whole nodes. Both
+solvers search over trainer sizes, with `T_step` from the equations above:
 ```
-k_b >= 1:  T_bc / k_b <= τ,     τ_roll = τ_upd = τ
-           and, if k < 2 k_b + k_r - 1:  rem = (k + 2 - k_b) * τ - T_bc,
-                                (τ_roll, τ_upd) = (min(τ, a * rem / k_r), min(τ, (1 - a) * rem))  for a in {0.05, ..., 0.95}
-k_b = 0:   rem = τ - T_bc,      (τ_roll, τ_upd) = (a * rem, (1 - a) * rem)  for a in {0.2, 0.3, ..., 0.8}
-
-GPUs_inf = smallest multiple of 16 with  T_roll / k_r + T_ver <= τ_roll            (bisection)
-GPUs_tr  = max( ceil16((M_state + M_activ) / HBM_gpu),                             memory
-                ceil16(C_upd / (u_tr * F_gpu^pk * τ_upd)) )                        compute
+min_gpus_for_tsb(τ)   = min over GPUs_tr of [ GPUs_tr + min{GPUs_inf : T_step(GPUs_tr, GPUs_inf) <= τ} ]
+optimal_split(budget) = min over GPUs_tr of   T_step(GPUs_tr, budget - GPUs_tr),
+                        then min_gpus_for_tsb at that step time, to drop GPUs that do not help
+min_cluster(window)   = min_gpus_for_tsb(window / N_steps)
 ```
-- Tried for every `t` in `{1, 2, 4, ..., inf_tp_max}` and every split; the cheapest wins. So `t`
-  rises only when a larger group buys hardware back.
-- With `t = 1` the inference floor starts at 16 GPUs and walks up to the smallest node that holds
-  the weights; with `t > 1` the floor is one full group.
-  The bisection assumes rollout time is non-increasing in inference GPUs.
-- Rejected unless the **built** cluster (after rounding to whole nodes/groups) has finite time,
-  passes both memory checks, and fits the stock.
-- At `k_b = 0` the split grid cannot land on an exact stage boundary, so `optimal_split` doubles its
-  starting budget (up to 8 times) until the routine can reproduce it, then bisects back down.
-
-```
-min_cluster(window)   = min_gpus_for_tsb(window / N_steps)            min GPUs to finish in the window
-optimal_split(budget) = min_gpus_for_tsb(τ*), with τ* the smallest budget that still fits
-                        `budget` GPUs (bisection to 1e-4 relative)    fastest run on a fixed fleet
-```
-- `evaluate(window)` returns the minimum cluster if feasible, else the **full-stock optimal split**: the
-  fastest achievable wall-clock and the GPUs that reach it. `no-fit` means the weights exceed one
-  serving group or the replica exceeds one trainer node.
+- **Inference size:** doubled until the step fits `τ`, then bisected. This assumes rollout time is non-increasing in
+  inference GPUs.
+- **Trainer size:** no trainer between `a` and `b` GPUs can need fewer GPUs in total than `a` plus the inference that `b`
+  needs. Ranges whose bound cannot beat the best cluster so far are skipped; the rest are halved (`_search`).
+- One trainer node and several are separate ranges, since gradient sync starts at the second node. Trainers larger than
+  the one with the fastest update are not tried.
+- Tried for every `t` in `{1, 2, 4, ..., inf_tp_max}`; the best wins. So `t` rises only when a larger group buys hardware
+  back. With `t > 1`, inference sizes are whole groups of `t` nodes.
+- Rejected unless the **built** cluster has finite time, passes both memory checks, and fits the stock.
+- With penalties whose inference tail grows with the pool (§9: any `inf_mode` except `async`, the default, and
+  `threshold`), the result is valid but not guaranteed optimal.
+- `evaluate(window)` returns the minimum cluster if feasible, else the fewest GPUs within 1% of the fastest achievable
+  wall-clock (`NEAR_FASTEST`), since the last 1% of speed can take most of the stock. `fastest_d` holds that fastest
+  wall-clock. `no-fit` means the weights exceed one serving group or the replica exceeds one trainer node.
 - In by-stock sweeps a node is capped at half the stock (`min(g, floor(stock / 2))`), so a small
   fleet still forms one trainer and one inference node.
 
@@ -339,9 +331,9 @@ C_RL,max(T)  = C_step * T / T_step*                          (T_step* from optim
 MFU_achieved = C_step / (T_step* * Σ_allocated F^pk)
 ```
 For a staleness budget `k`, `best_lag_split` solves this at each split `(k_r, k_b)` from full overlap
-(`k_r = k + 1 - 2 k_b`) to the most batches the version chain allows (`k_r = k + 2 - k_b`), and keeps the one with
+(`k_r = k + 1 - 2 k_b`) to the most batches the staleness limit allows (`k_r = k + 2 - k_b`), and keeps the one with
 the smallest `T_step*`. The feasibility charts and tables do this at `k = 2`, for minimum GPUs as well (fewest GPUs that
-make the window); 2g is the exception, at full overlap. The default config keeps `k_b = k_r = 1`. `k_b = 2` wins only
+make the window or, if no split can, that get within 1% of the fastest split); 2g is the exception, at full overlap. The default config keeps `k_b = k_r = 1`. `k_b = 2` wins only
 when the broadcast outlasts generation and the update together, `k_r > 1` when generation is the longest stage.
 
 **Required link** — the slowest `link * compression` that keeps the broadcast hidden:

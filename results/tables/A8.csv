@@ -1,9 +1,9 @@
 model,GPU,GPUs used,tr:inf,T_step,T_update,T_rollout,T_bcast,MFU,bottleneck,max C_RL 90 d,max C_RL 180 d,max C_RL 720 d
-Llama3-8B,H100,1.5M,15:85,8.5 s,2.2 s,8.1 s,8.5 s,1%,broadcast,1.42e+26,2.84e+26,1.14e+27
+Llama3-8B,H100,1.23M,11:89,8.5 s,2.2 s,8.2 s,8.5 s,1%,broadcast,1.42e+26,2.84e+26,1.14e+27
 Llama3-70B,H100,630k,5:95,71.1 s,70.9 s,71.1 s,71.1 s,3%,rollout+verify,1.40e+26,2.80e+26,1.12e+27
 Llama3-405B,H100,134k,23:77,7 min,7 min,7 min,7 min,13%,broadcast,1.30e+26,2.61e+26,1.04e+27
-Qwen3-30B-A3B,H100,1.5M,2:98,23.5 s,7.2 s,8.8 s,15.5 s,0%,version chain,4.17e+25,8.33e+25,3.33e+26
-Qwen3-235B-A22B,H100,1.45M,2:98,3 min,50.6 s,27.3 s,117.8 s,0%,version chain,3.12e+25,6.24e+25,2.50e+26
+Qwen3-30B-A3B,H100,1.5M,2:98,23.4 s,7.0 s,8.8 s,15.5 s,0%,version chain,4.18e+25,8.37e+25,3.35e+26
+Qwen3-235B-A22B,H100,1.5M,2:98,3 min,50.6 s,26.8 s,117.8 s,0%,version chain,3.13e+25,6.25e+25,2.50e+26
 Kimi-K3,multi-node inference (not modelled),,,,,,,,,,,
-DeepSeek-V3,H200,943k,1:99,7 min,2 min,35.9 s,6 min,0%,version chain,2.43e+25,4.86e+25,1.94e+26
-Llama4-402B-A17B,H100,1.5M,0:100,4 min,87.5 s,22.1 s,3 min,0%,version chain,1.07e+25,2.13e+25,8.53e+25
+DeepSeek-V3,H200,1.5M,1:99,7 min,2 min,28.0 s,6 min,0%,version chain,2.45e+25,4.91e+25,1.96e+26
+Llama4-402B-A17B,H100,1.5M,1:99,4 min,85.8 s,22.1 s,3 min,0%,version chain,1.07e+25,2.14e+25,8.56e+25

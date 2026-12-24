@@ -20,6 +20,7 @@ import os
 import sys
 
 from feasibility import FeasConfig, MODELS, evaluate, gpus_of, model_targets, optimal_split, with_cfg
+from feasibility.solver import NEAR_FASTEST
 from model import simulate
 from specs import PenaltySpec
 
@@ -65,6 +66,8 @@ def check(cfg, wd):
             fails.append(f"{tag}: feasible but trainer memory does not fit")
         elif ev["wall_s"] > wd * DAY * (1 + 1e-6):
             fails.append(f"{tag}: feasible but wall {ev['wall_d']:.1f}d > {wd}d")
+    elif ev["runnable"] and ev["wall_s"] > ev["fastest_s"] * (1 + NEAR_FASTEST) * (1 + 1e-6):
+        fails.append(f"{tag}: missed window, sized for {ev['wall_d']:.1f}d, over 1% above the fastest {ev['fastest_d']:.1f}d")
     # no-fit must mean the hardware genuinely cannot hold the model at its most permissive
     # shape -- a full serving group for inference, a max-size replica node for the trainer.
     # Anything else is the solver's sizing search bailing early.
@@ -89,7 +92,7 @@ def headline():
     for name, c_rl in model_targets().items():
         ev = evaluate(with_cfg(base, target_c_rl=c_rl), 90 * DAY)
         out[f"min_cluster_90d/{name}"] = ev["gpus"] if ev["feasible"] else None
-        out[f"wall_d/{name}"] = round(ev["wall_d"], 2) if ev["runnable"] else None
+        out[f"wall_d/{name}"] = round(ev["wall_d"] if ev["feasible"] else ev["fastest_d"], 2) if ev["runnable"] else None
     for stock in (1024, 100_000, 1_500_000):
         tt, nt, ni, r, frac = optimal_split(with_cfg(base, stock_gpus=stock), stock)
         out[f"optimal_split/{stock}"] = [round(tt, 1), nt, ni, round(frac, 4), gpus_of(r)]

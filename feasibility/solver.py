@@ -2,12 +2,14 @@
 solver.py -- Sizing and evaluation: the smallest cluster that finishes a run in a window, the fastest
 run on a fixed fleet, the maximum compute a stock can spend, and the WAN link a run needs.
 """
+import functools
+import heapq
 import math
 
 import penalties as pen
 from model import simulate
 from .config import with_cfg
-from .hardware import GPU_STEP, GPUS, effective_node_gpus
+from .hardware import GPU_STEP, effective_node_gpus
 
 # ---------------------------------------------------------------------------
 # Core quantities
@@ -43,14 +45,128 @@ def total_time(cfg, n_train_gpus, n_inf_gpus, tp=1):
     return n_steps(cfg) * r.t_step / r.goodput, r
 
 
-# ONE sizing routine underpins BOTH solvers, so they can never disagree: given a per-step time
-# budget tsb, size each stage to the smallest hardware that fits it. Rollout and update overlap
-# (t_step = max of stages), so the two are sized INDEPENDENTLY against tsb -- which is what admits
-# update-bound splits, where the update only has to beat tsb rather than beat rollout.
-#   min_cluster(window)   = min_gpus_for_tsb(window / n_steps)         -- min GPUs to hit a window
-#   optimal_split(budget) = smallest tsb whose min_gpus_for_tsb fits   -- min wall within a budget
-# TSB_TOL is the relative convergence tolerance for that outer time bisection.
-TSB_TOL = 1e-4
+# ---------------------------------------------------------------------------
+# Allocation search
+# ---------------------------------------------------------------------------
+# An allocation is a trainer size and an inference size. Both questions are one search over trainer sizes:
+#   min_gpus_for_tsb(tsb)   inference gets the fewest GPUs that keep the step within tsb -> smallest total
+#   optimal_split(budget)   inference gets the rest of the budget                        -> shortest step
+# A bigger trainer never slows the update and a bigger pool never slows the rollouts. So nothing in a range of
+# trainer sizes can beat the update at its large end combined with the inference its small end allows. _search drops
+# every range whose bound can't win, so it tries few sizes and still returns the optimum. Gradient sync is the
+# exception for trainers: it starts at the second node, so one node and several are separate ranges, and it ends
+# the gain from more nodes, so _Stages.trainers stops there.
+# Rahman's inference tails also grow with the pool. With them on, the allocation is valid but not guaranteed optimal.
+# TSB_TOL: step times this close (relative) count as equal.
+TSB_TOL = 1e-6
+# NEAR_FASTEST: a run that misses its window is sized to finish within this fraction of the fastest possible time.
+# The last 1% of speed can take most of the stock, which no one would buy.
+NEAR_FASTEST = 0.01
+
+
+class _Sizes:
+    """The pool sizes build() can allocate, smallest first: multiples of GPU_STEP inside one node, then whole
+    nodes (whole groups of tp nodes once tp > 1)."""
+
+    def __init__(self, node, tp=1):
+        self.unit = node * tp
+        self.part = range(GPU_STEP, node, GPU_STEP) if tp == 1 else range(0)
+        self.first = -(-GPU_STEP // self.unit)             # nodes smaller than GPU_STEP start at several
+        self.one = len(self.part) if self.first == 1 else -1                # index of one full node
+
+    def __getitem__(self, i):
+        n = len(self.part)
+        return self.part[i] if i < n else self.unit * (i - n + self.first)
+
+    def upto(self, gpus):
+        """Index of the largest size within gpus, or -1."""
+        n = len(self.part)
+        i = min(gpus // GPU_STEP, n) - 1 if gpus < self.unit else n + gpus // self.unit - self.first
+        return max(-1, int(i))
+
+
+@functools.lru_cache(maxsize=256)
+def _stage_memo(_key):
+    return {}
+
+
+class _Stages:
+    """Stage times of cfg by pool size, each simulated once. They don't depend on the RL budget, the stock or
+    (k_rollout aside) how the staleness is spent, so every solve of one workload and hardware shares them."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.memo = _stage_memo(repr(with_cfg(cfg, target_c_rl=1.0, stock_gpus=1, k_rollout=1, k_broadcast=1,
+                                              staleness=None)))
+
+    def _run(self, n_train, n_inf, tp=1):
+        c, inf = self.cfg, float("inf")
+        try:
+            r = simulate(c.build(n_train, n_inf, tp))
+            update = r.t_update if r.mem.fits else inf
+            infer = (r.ro.t_rollout if r.ro.model_fits and math.isfinite(r.ro.t_rollout) else inf,
+                     r.t_verify, r.t_bc * max(c.k_broadcast, 1))
+        except (ValueError, ZeroDivisionError, OverflowError):
+            update, infer = inf, (inf, 0.0, 0.0)
+        self.memo[n_train], self.memo[c.k_rollout, tp, n_inf] = update, infer
+
+    def update(self, n_train):
+        """Update time; inf if a replica doesn't fit one trainer node."""
+        if n_train not in self.memo:
+            self._run(n_train, self.cfg.gpus_per_node)
+        return self.memo[n_train]
+
+    def trainers(self, sizes, gpus):
+        """Index of the largest trainer within gpus worth using: past the fastest update, more nodes only cost GPUs."""
+        lo, hi = min(sizes.one, sizes.upto(gpus)), sizes.upto(gpus)
+        if hi > lo:
+            lo += 1                                        # the smallest trainer that syncs
+            while lo < hi:
+                mid = (lo + hi) // 2
+                lo, hi = (mid + 1, hi) if self.update(sizes[mid + 1]) < self.update(sizes[mid]) else (lo, mid)
+        return hi
+
+    def inference(self, n_inf, tp):
+        """(rollout, verification, one full weight transfer); an inf rollout if the weights don't fit."""
+        key = (self.cfg.k_rollout, tp, n_inf)
+        if key not in self.memo:
+            self._run(self.cfg.train_gpus_per_node, n_inf, tp)
+        return self.memo[key]
+
+    def step(self, update, inference):
+        """The step these stages make: model.simulate's composition."""
+        roll, verify, send = inference
+        k_b, k_r, lag = self.cfg.k_broadcast, self.cfg.k_rollout, self.cfg.staleness
+        if k_b < 1:
+            return send + roll + verify + update
+        if lag is None:
+            lag = 2 * k_b + k_r - 1
+        return max(roll + verify, update, send / k_b, (send + roll * k_r + verify + update) / (lag + 2 - k_b))
+
+
+def _search(sizes, last, value, bound, beat, tol=0.0):
+    """The trainer size i in 0..last with the lowest value(i), or None if none is below `beat`. Nothing in lo..hi
+    may be lower than bound(lo, hi). Ranges are halved, most promising first, until no bound beats the best by tol."""
+    best, at, tried = beat, None, set()
+    heap = [(bound(lo, hi), lo, hi) for lo, hi in ((0, min(sizes.one, last)), (sizes.one + 1, last)) if lo <= hi]
+    heapq.heapify(heap)
+    while heap:
+        floor, lo, hi = heapq.heappop(heap)
+        if floor >= best * (1 - tol):
+            break
+        mid = min(max(sizes.upto(math.sqrt(sizes[lo] * sizes[hi])), lo + 1), hi - 1) if hi - lo > 1 else lo
+        for i in (lo, hi, mid):
+            if i not in tried:
+                tried.add(i)
+                v = value(i)
+                if v < best:
+                    best, at = v, i
+        if hi - lo > 1:
+            for a, z in ((lo, mid), (mid, hi)):
+                floor = bound(a, z)
+                if floor < best * (1 - tol):
+                    heapq.heappush(heap, (floor, a, z))
+    return at
 
 
 def _pack(tt, r):
@@ -68,160 +184,92 @@ def _tp_candidates(cfg):
     return out
 
 
-def _min_gpus_at_tp(cfg, roll_b, upd_b, stock, tp, tsb, probes):
-    """min_gpus_for_tsb at ONE serving-group size, against per-stage budgets. See that docstring.
-    probes caches the inference sizes tried, {(tp, GPUs): stats}: they don't depend on any budget."""
-    step = GPU_STEP
-    per_gpu_flops = GPUS[cfg.gpu]["flops"] * cfg.mfu_train
-    r16 = lambda x: -(-int(math.ceil(x)) // step) * step   # round up to a whole GPU_STEP
-    grp = tp * cfg.gpus_per_node                           # a group is tp whole nodes
-    inf_min = step if tp == 1 else grp
-
-    def probe(n_inf):                                      # stage times here are trainer-independent
-        if (tp, n_inf) not in probes:
-            r = simulate(cfg.build(cfg.train_gpus_per_node, n_inf, tp))
-            pgh = r.scenario.train_hw.node_hbm / r.scenario.train_hw.gpus_per_node
-            probes[tp, n_inf] = None if not r.ro.model_fits else dict(
-                roll=r.stages["rollout+verify"], mem_floor=r16(r.mem.total / pgh), c_update=r.tc.c_update)
-        return probes[tp, n_inf]
-
-    # build() sizes a single node from the GPU count, so the smallest probe can be a node too small
-    # to hold the weights even when a full one would. Walk the floor up instead of calling the whole
-    # config unrepresentable -- model_fits only improves with node size, and is flat once the node is
-    # full (tp > 1 always builds full nodes, so there is nothing to walk).
-    p0 = probe(inf_min)
-    while p0 is None and inf_min < cfg.gpus_per_node:
-        inf_min = min(inf_min + step, cfg.gpus_per_node)
-        p0 = probe(inf_min)
-    if p0 is None:
-        return None
-    max_inf = ((stock - p0["mem_floor"]) // step) * step   # leave room for at least a memory-floor trainer
-    if max_inf < inf_min:
-        return None
-    pmax = probe(max_inf)
-    if pmax is None or pmax["roll"] > roll_b:
-        return None                                        # even max inference can't get rollout under budget
-    if p0["roll"] <= roll_b:
-        n_inf = inf_min
-    else:
-        lo, hi = inf_min, max_inf                          # lo fails, hi fits
-        while hi - lo > step:
-            mid = max(lo + step, (((lo + hi) // 2) // step) * step)
-            pm = probe(mid)
-            if pm is not None and pm["roll"] <= roll_b:
-                hi = mid
-            else:
-                lo = mid
-        n_inf = hi
-    p = probe(n_inf)
-    n_train = max(p["mem_floor"], r16(p["c_update"] / (per_gpu_flops * upd_b)))
-    if n_train + n_inf > stock:
-        return None
-    # Re-check the BUILT allocation, not the requested one: build() rounds the trainer up to whole
-    # replica nodes and inference into whole tp-groups, so both can overshoot the raw n_train+n_inf
-    # test above. total_time also returns a finite-r/infinite-tt result when memory doesn't fit.
-    tt, r = total_time(cfg, n_train, n_inf, tp)
-    if r is None or not math.isfinite(tt) or gpus_of(r) > stock:
-        return None
-    # The stages were sized separately; the step they compose must still fit. Penalties make this
-    # bind: the broadcast tail grows with the inference node count chosen above, and replica sync
-    # adds to the update. The inference count is already the smallest that meets its budget, so a
-    # miss here has no cheaper fix at this tp and split.
-    if r.t_step > tsb * (1 + 1e-9):
-        return None
-    return dict(n_train=n_train, n_inf=n_inf, tp=tp, gpus=gpus_of(r), tt=tt, r=r)
-
-
-# How a step composes decides how its time budget is divided between the stages:
-#   k_broadcast >= 1 (off-policy, overlapped) -- t_step = max(stages), so rollout and update EACH get the
-#           whole budget and the broadcast just has to fit under it too (model.py already divides the
-#           per-step broadcast by k_broadcast, and the per-step rollout by k_rollout, so both only relax checks).
-#           Below full overlap (cfg.staleness) the version chain adds the stages up as well, so what the broadcast
-#           leaves of its budget is also swept between rollout and update.
-#   k_broadcast = 0  (on-policy, serial)      -- t_step = SUM(stages), so the budget must be PARTITIONED. The
-#           broadcast is GPU-independent and comes off the top; the remainder is swept between the two
-#           compute stages, since which of them is cheaper to speed up varies by config.
-SERIAL_SPLITS = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
-CHAIN_SPLITS = tuple(i / 20 for i in range(1, 20))
-
-
-def min_gpus_for_tsb(cfg, tsb, budget=None, probes=None):
-    """Smallest (trainer, inference) GPU counts whose step fits the per-step budget tsb.
-    Inference: min GPUs with rollout+verify <= its budget (bisection; rollout falls with inference).
-    Trainer:   min GPUs with update <= its budget, floored at the replica's one-node memory fit.
-    Tries every allowed serving-group size (and, when stages add up, every budget split) and keeps the
-    cheapest, so tp only rises when a bigger group actually buys hardware. -> dict(n_train, n_inf,
-    tp, gpus, tt, r), or None if tsb is unreachable inside `budget` (default cfg.stock_gpus)."""
+def min_gpus_for_tsb(cfg, tsb, budget=None, beat=math.inf):
+    """Fewest GPUs whose step fits the per-step time budget tsb, over every trainer size and serving-group size.
+    -> dict(n_train, n_inf, tp, gpus, tt, r), or None if tsb is out of reach inside `budget` (default
+    cfg.stock_gpus) or needs `beat` GPUs or more."""
     if not (tsb > 0 and math.isfinite(tsb)):
         return None
     stock = cfg.stock_gpus if budget is None else budget
-    bc = simulate(cfg.build(cfg.train_gpus_per_node, cfg.gpus_per_node)).t_bc   # GPU-independent
-    if cfg.k_broadcast >= 1:
-        if bc > tsb:
-            return None                                    # broadcast floor alone busts the budget
-        splits = [(tsb, tsb)]
-        k_b, k_r = cfg.k_broadcast, cfg.k_rollout
-        if cfg.staleness is not None and cfg.staleness < 2 * k_b + k_r - 1:      # the version chain can bind
-            avail = (cfg.staleness + 2 - k_b) * tsb - bc * k_b
-            if avail <= 0:
-                return None
-            splits += [(min(tsb, a * avail / k_r), min(tsb, (1 - a) * avail)) for a in CHAIN_SPLITS]
-    else:
-        rem = tsb - bc
-        if rem <= 0:
-            return None
-        splits = [(a * rem, (1 - a) * rem) for a in SERIAL_SPLITS]
-    best, probes = None, {} if probes is None else probes
+    limit = tsb * (1 + 1e-9)
+    st, train, found = _Stages(cfg), _Sizes(cfg.train_gpus_per_node), None
     for tp in _tp_candidates(cfg):
-        for roll_b, upd_b in splits:
-            sol = _min_gpus_at_tp(cfg, roll_b, upd_b, stock, tp, tsb, probes)
-            if sol is not None and (best is None or sol["gpus"] < best["gpus"]):
-                best = sol
-    return best
+        pool, need = _Sizes(cfg.gpus_per_node, tp), {}
+        last, top = st.trainers(train, stock - pool[0]), pool.upto(stock - train[0])
+        if last < 0:
+            continue
+
+        def inference_for(i):
+            """Fewest inference GPUs that make tsb beside trainer size i; inf if the stock can't."""
+            if i not in need:
+                update = st.update(train[i])
+                fits = lambda j: st.step(update, st.inference(pool[j], tp)) <= limit
+                lo, hi = -1, 0                             # lo misses tsb; double hi until it doesn't, then bisect
+                while update <= limit and hi < top and not fits(hi):
+                    lo, hi = hi, min(2 * hi + 1, top)
+                if update > limit or not fits(hi):
+                    need[i] = math.inf
+                else:
+                    while hi - lo > 1:
+                        mid = (lo + hi) // 2
+                        lo, hi = (lo, mid) if fits(mid) else (mid, hi)
+                    need[i] = pool[hi]
+            return need[i]
+
+        def total(i, j):
+            """Trainer size i beside the inference that trainer size j needs."""
+            gpus = train[i] + inference_for(j)
+            return gpus if gpus <= stock else math.inf
+
+        i = _search(train, last, lambda i: total(i, i), total, beat)
+        if i is not None:
+            beat, found = total(i, i), (train[i], inference_for(i), tp)
+    if found is None:
+        return None
+    tt, r = total_time(cfg, *found)
+    if r is None or not math.isfinite(tt) or gpus_of(r) > stock or r.t_step > limit:
+        return None
+    return dict(n_train=found[0], n_inf=found[1], tp=found[2], gpus=gpus_of(r), tt=tt, r=r)
 
 
-def optimal_split(cfg, total_gpus):
-    """Min-wall allocation fitting total_gpus: binary-search the smallest per-step budget tsb whose
-    min_gpus_for_tsb() still fits. Searching via tsb covers the whole (trainer, inference) space,
-    update-bound splits included. -> (time, n_train_nodes, n_inf_nodes, r, train_frac)."""
-    steps = n_steps(cfg)
-    if not (math.isfinite(steps) and steps > 0):
-        return (float("inf"), 1, 1, None, 0.0)
-    # Upper bound: one full serving group at the largest allowed tp -- the most permissive shape the
-    # solver may build, so it settles "is this representable at all", and its per-step time is
-    # reachable by definition. (A GPU_STEP-node seed instead reported no-fit whenever the weights
-    # needed a full node.)
-    tp0 = max(1, cfg.inf_tp_max)
-    seed = simulate(cfg.build(cfg.train_gpus_per_node, cfg.gpus_per_node * tp0, tp0))
-    if not seed.ro.model_fits:
-        return (float("inf"), 1, 1, None, 0.0)
-    hi = seed.t_step
-    # The seed is an allocation, not a budget the sizing routine can necessarily reproduce: under a
-    # serial (k_broadcast=0) composition the budget is partitioned over SERIAL_SPLITS, which cannot land on an
-    # exact stage boundary. Relax hi until it IS reproducible rather than declaring the config
-    # unaffordable -- the bisection below then refines back down. No-op when k_broadcast >= 1.
-    best, relax, probes = None, 0, {}                      # probes: shared by every step of the bisection
-    while best is None and relax < 8:
-        best = min_gpus_for_tsb(cfg, hi, total_gpus, probes)
-        if best is None:
-            hi *= 2; relax += 1
-    if best is None:
-        return (float("inf"), 1, 1, None, 0.0)             # can't even afford the cheapest cluster
-    lo = 0.0
-    while hi - lo > max(hi * TSB_TOL, 1e-9):
-        mid = 0.5 * (lo + hi)
-        sol = min_gpus_for_tsb(cfg, mid, total_gpus, probes)
-        if sol is not None:
-            hi, best = mid, sol
-        else:
-            lo = mid
-    return _pack(best["tt"], best["r"])
+def optimal_split(cfg, total_gpus, beat=math.inf):
+    """Shortest step on total_gpus, built from the fewest GPUs that reach it (to TSB_TOL).
+    -> (time, n_train_nodes, n_inf_nodes, r, train_frac), time inf if nothing fits or beats a `beat`-second step."""
+    steps, best, found = n_steps(cfg), beat, None
+    if math.isfinite(steps) and steps > 0:
+        st, train = _Stages(cfg), _Sizes(cfg.train_gpus_per_node)
+        for tp in _tp_candidates(cfg):
+            pool = _Sizes(cfg.gpus_per_node, tp)
+            last = st.trainers(train, total_gpus - pool[0])
+            if last < 0:
+                continue
+
+            def rest(i):
+                """Inference GPUs that trainer size i leaves."""
+                return pool[pool.upto(total_gpus - train[i])]
+
+            def step(i, j):
+                """Step with trainer size i and the inference that trainer size j leaves."""
+                return st.step(st.update(train[i]), st.inference(rest(j), tp))
+
+            i = _search(train, last, lambda i: step(i, i), lambda lo, hi: step(hi, lo), best, TSB_TOL)
+            if i is not None:
+                best, found = step(i, i), (train[i], rest(i), tp)
+    if found is None:
+        return float("inf"), 1, 1, None, 0.0
+    tt, r = total_time(cfg, *found)
+    sol = min_gpus_for_tsb(cfg, best * (1 + TSB_TOL), total_gpus)
+    while sol:
+        tt, r = sol["tt"], sol["r"]
+        # With penalties a smaller pool has shorter tails, so it can be faster still.
+        sol = min_gpus_for_tsb(cfg, r.t_step * (1 - 1e-3), total_gpus) if cfg.penalty.enabled else None
+    return _pack(tt, r)
 
 
-def min_cluster(cfg, target_s):
+def min_cluster(cfg, target_s, beat=math.inf):
     """Smallest total GPU count finishing within target_s, capped by the stock -- i.e. the minimum
     hardware whose every stage fits the window's per-step budget. Returns dict or None (infeasible
-    even at the full stock)."""
+    even at the full stock, or not below `beat` GPUs)."""
     steps = n_steps(cfg)
     if not (math.isfinite(steps) and steps > 0):
         return None
@@ -229,7 +277,7 @@ def min_cluster(cfg, target_s):
     # little on the allocation (failure rate scales with GPUs), so re-solve until the run fits.
     tsb = target_s / steps
     for _ in range(4):
-        sol = min_gpus_for_tsb(cfg, tsb)
+        sol = min_gpus_for_tsb(cfg, tsb, beat=beat)
         if sol is None or sol["tt"] <= target_s * (1 + 1e-9):
             break
         tsb *= target_s / sol["tt"]
@@ -248,17 +296,23 @@ def min_wall_full_stock(cfg):
     return dict(gpus=gpus_of(r) if r else cfg.stock_gpus, nt=nt, ni=ni, tt=tt, r=r, frac=f)
 
 
-def evaluate(cfg, window_s):
+def evaluate(cfg, window_s, beat=None, near=NEAR_FASTEST):
     """THE unifier. One operating point per (cfg, window), ALWAYS populated:
         feasible in window -> the MIN cluster that hits it;
-        infeasible         -> the FULL stock at optimal split = the fastest achievable wall-clock
-                              ('days to expend the FLOPs') and the optimal trainer:rollout split;
+        infeasible         -> the MIN cluster within `near` of the fastest wall-clock the stock can reach
+                              (near=0: the fastest run itself). fastest_s / fastest_d hold that wall-clock;
         weights don't fit  -> runnable=False (no single-node inference; genuinely unrepresentable).
-    So downstream tables never drop the wall-clock/split just because the window is missed."""
-    sol = min_cluster(cfg, window_s)
-    feasible = sol is not None
+    So downstream tables never drop the wall-clock/split just because the window is missed.
+    With `beat` (GPUs that already make the window) only a smaller cluster counts: anything else is None."""
+    sol = min_cluster(cfg, window_s, math.inf if beat is None else beat)
+    feasible, fastest = sol is not None, None
     if not feasible:
+        if beat is not None:
+            return None
         sol = min_wall_full_stock(cfg)
+        fastest = sol["tt"]
+        if near and math.isfinite(fastest):
+            sol = min_cluster(cfg, fastest * (1 + near), beat=sol["gpus"]) or sol
     gpus = sol["gpus"]
     tt, r = sol["tt"], sol["r"]
     runnable = math.isfinite(tt) and r is not None
@@ -267,6 +321,7 @@ def evaluate(cfg, window_s):
         feasible=feasible, runnable=runnable, window_s=window_s,
         gpus=gpus, N=sol["nt"] + sol["ni"], nt=sol["nt"], ni=sol["ni"], frac=sol["frac"],
         wall_s=tt, wall_d=(tt / 86400 if runnable else float("inf")),
+        fastest_s=fastest, fastest_d=(None if fastest is None else fastest / 86400),   # None if feasible
         cost=cost, bottleneck=(r.bottleneck if r else "no-fit"),
         pct_stock=100 * gpus / cfg.stock_gpus, r=r,
         # Quality factor (penalties.py): what the compute is worth vs a co-located run. Reported
@@ -300,7 +355,7 @@ def required_bcast_mbps(cfg, window_s):
     Returned at 1x and compression-independent -- uncompressed volume over the time budget -- so a
     real compression factor simply divides it. None when the model doesn't fit, or when even a free
     link's latency floor exceeds the budget: no finite bandwidth suffices, which is a real answer."""
-    ev = evaluate(with_cfg(cfg, wan_mbps=BCAST_FREE_MBPS), window_s)
+    ev = evaluate(with_cfg(cfg, wan_mbps=BCAST_FREE_MBPS), window_s, near=0)
     if not ev["runnable"]:
         return None, ev
     r = ev["r"]
@@ -330,10 +385,10 @@ def required_bcast_mbps(cfg, window_s):
     return need, ev
 
 
-def max_compute_operating_point(cfg, stock=None):
+def max_compute_operating_point(cfg, stock=None, beat=math.inf):
     """The window-INDEPENDENT max-throughput operating point: split, T_step (+ the per-stage
     breakdown), achieved whole-cluster MFU, bottleneck, per-step FLOP. `stock` overrides
-    cfg.stock_gpus. None if the model doesn't fit. Computed once per (cfg, stock) so a caller
+    cfg.stock_gpus. None if the model doesn't fit, or no step is shorter than `beat`. Computed once per (cfg, stock) so a caller
     sweeping windows never re-runs optimal_split.
 
     The MFU here is derived, not echoed: r.mfu_model/r.mfu_hw only see the trainer's own t_update,
@@ -344,7 +399,7 @@ def max_compute_operating_point(cfg, stock=None):
     eff = effective_node_gpus(c.gpus_per_node, c.stock_gpus)
     if eff != c.gpus_per_node:
         c = with_cfg(c, gpus_per_node=eff)
-    sol = optimal_split(c, c.stock_gpus)   # total_time ~monotone in GPUs: whole stock, split optimally
+    sol = optimal_split(c, c.stock_gpus, beat)   # total_time ~monotone in GPUs: whole stock, split optimally
     if sol is None or not math.isfinite(sol[0]) or sol[3] is None:
         return None
     tt, nt, ni, r, frac = sol
@@ -396,7 +451,11 @@ def best_lag_split(cfg, max_lag, solve=max_compute_operating_point, score=lambda
     -> dict(k_rollout, k_broadcast, result, tried=[(k_rollout, k_broadcast, score or None), ...]), or None."""
     best, tried = None, []
     for kr, kb in lag_splits(max_lag):
-        res = solve(with_cfg(cfg, k_rollout=kr, k_broadcast=kb, staleness=max_lag))
+        c = with_cfg(cfg, k_rollout=kr, k_broadcast=kb, staleness=max_lag)
+        if solve is max_compute_operating_point:
+            res = solve(c, beat=best[2] * (1 - TSB_TOL) if best else math.inf)
+        else:
+            res = solve(c)
         sc = score(res) if res is not None else None
         tried.append((kr, kb, sc))
         if sc is not None and math.isfinite(sc) and (best is None or sc < best[2] * (1 - TSB_TOL)):
@@ -404,3 +463,30 @@ def best_lag_split(cfg, max_lag, solve=max_compute_operating_point, score=lambda
     if best is None:
         return None
     return dict(k_rollout=best[0], k_broadcast=best[1], result=best[3], tried=tried)
+
+
+def best_lag_evaluate(cfg, max_lag, window_s, near=NEAR_FASTEST):
+    """evaluate at the best split of the staleness budget: the fewest GPUs that make the window or, if no split can,
+    the fewest within `near` of the fastest wall-clock of any split."""
+    def fewest(window):
+        """The split that makes `window` with the fewest GPUs, else the split with the fastest wall-clock."""
+        gpus = None
+
+        def solve(c):
+            nonlocal gpus
+            ev = evaluate(c, window, beat=gpus, near=0)
+            if ev is not None and ev["feasible"]:
+                gpus = ev["gpus"]
+            return ev
+        return best_lag_split(cfg, max_lag, solve,
+                              lambda ev: ev["gpus"] if ev["feasible"] else cfg.stock_gpus + ev["wall_s"])
+
+    best = fewest(window_s)
+    if best is None or best["result"]["feasible"] or not (near and best["result"]["runnable"]):
+        return best
+    fastest = best["result"]
+    close = fewest(fastest["wall_s"] * (1 + near))
+    if not close["result"]["feasible"] or close["result"]["gpus"] >= fastest["gpus"]:
+        return best
+    close["result"].update(feasible=False, window_s=window_s, fastest_s=fastest["wall_s"], fastest_d=fastest["wall_d"])
+    return close

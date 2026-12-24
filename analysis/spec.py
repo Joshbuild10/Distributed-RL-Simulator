@@ -8,7 +8,12 @@ Kinds and the columns they read:
     tornado    x (lever) -> lo, hi (wall-clock ratios to the base case)
     multiples  x (panel) -> predicted, published, optional lo/hi whisker on predicted
     hbars      x (row) -> value, optional lo/hi whisker
-    lines      x (numeric, log axis), series -> value; `guides` dashed reference curves, `marks` labelled points
+    lines      x (numeric, log axis), series -> value; `guides` dashed reference curves, `marks` labelled points,
+               `bands` shaded ranges read from two columns
+    panels     x (row), series (pessimistic | optimistic) -> value (left panel), gpus (right panel; NaN = out of
+               reach); the row "Default" is the baseline of both panels
+    ranges     x (row), series (group heading) -> lo, value (the default), hi, optional `side` text column at
+               the right; a row with q25 and q75 is drawn as an interval around its median `value`
 """
 import math
 from dataclasses import dataclass
@@ -40,6 +45,9 @@ class Fig:
     height: float = 0.0                      # inches; 0 = the kind's default
     guides: tuple = ()                       # lines: ((label, ((x, y), ...)), ...) dashed curves, named in the legend
     marks: tuple = ()                        # lines: ((label, x, y), ...) circled, labelled points
+    bands: tuple = ()                        # lines: ((label, low column, high column), ...) shaded, widest first
+    side_label: str = ""                     # ranges: heading of the right-hand text column
+    right_label: str = ""                    # panels: x-axis label of the right panel
 
     def categories(self):
         col = self.data[self.x]
@@ -69,6 +77,7 @@ SECTIONS = {
     "2": "Feasibility",
     "2.1": "Decentralised vs centralised",
     "3": "Response lengths",
+    "4": "Sensitivity",
     "A": "Appendix",
 }
 # What each section shows and how to read it: the dashboard and explorer print this under the heading.
@@ -81,8 +90,8 @@ SECTION_NOTES = {
          "Whiskers are 90% Monte-Carlo intervals over the unpublished inputs (table A4); validation/REPORT.md "
          "reads them.",
     "2": "What each RL budget costs a decentralised actor, and which levers move it. A run that misses its "
-         "window is never dropped: a hollow bar is drawn at the GPUs that reach the fastest achievable "
-         "wall-clock (the whole stock, split optimally), with that wall-clock written in it. No-fit means the "
+         "window is never dropped: a hollow bar is drawn at the fewest GPUs that get within 1% of the "
+         "fastest achievable wall-clock, with that wall-clock written in it. No-fit means the "
          "weights or the trainer replica exceed one node. Past a point more GPUs stop helping: each step "
          "has a serial floor (the weight broadcast over the WAN, or decode streaming the weights from HBM), "
          "so only bigger batches, faster links or more bandwidth per node buy wall-clock. Trained responses are "
@@ -105,6 +114,12 @@ SECTION_NOTES = {
          "spread exactly through E[R^2] = E[R]^2 (1 + cv^2), so cv = 1.6 inflates the attention and KV "
          "terms 3.6x. Agentic episodes (3c) are the multi-turn regime the single-turn model does not yet "
          "represent. Method and full findings: experiments/response_lengths/RESPONSE_LENGTH_MEASUREMENT.md.",
+    "4": "How far the maximum moves when the threat model's assumptions do. Compute and memory losses (MFU, HBM, "
+         "decoding) mostly cost more GPUs; communication losses (link, weight compression) lower the maximum itself, "
+         "because extra GPUs do not speed up a transfer. The default sits only ~4% above Grok-4's budget, so a "
+         "slower weight broadcast makes that budget infeasible. The Monte Carlo draws inputs independently over "
+         "plausible ranges we chose: read it as sensitivity, not as probabilities. The ranges are RANGES in "
+         "analysis/figures/sensitivity.py.",
     "A": "The per-run detail behind the charts. The tables follow the configuration above: their titles name "
          "the model and GPU, and their GPU columns the GPU type.",
 }

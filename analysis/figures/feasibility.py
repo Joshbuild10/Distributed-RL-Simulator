@@ -42,8 +42,8 @@ def frontier(opts):
     return _window_fig("2a", "Minimum GPUs to finish each RL compute budget", opts,
                        lambda t: scenario(opts, target=t),
                        caption=f"{scenario(opts).model.name}, decentralised threat model. Hollow bars miss the "
-                               f"window: drawn at the GPUs that reach the fastest achievable wall-clock, which is "
-                               f"written inside. " + BATCH_MODES[opts.batch_mode])
+                               f"window: drawn at the fewest GPUs within 1% of the fastest achievable wall-clock, "
+                               f"which is written inside. " + BATCH_MODES[opts.batch_mode])
 
 
 @register("max_compute", "2")

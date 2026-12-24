@@ -61,7 +61,7 @@ editing code: it caches figures per setting.
 from feasibility import FeasConfig, MODELS, evaluate, max_compute_operating_point, steps_and_c_rl, with_cfg
 
 cfg = FeasConfig(target_c_rl=2.5e25, model=MODELS["Llama3-70B"], gpu="B200", wan_mbps=10_000)
-ev = evaluate(cfg, 180 * 86400)              # min cluster that finishes in 180 days, else the full-stock floor
+ev = evaluate(cfg, 180 * 86400)              # min cluster that finishes in 180 days, else within 1% of the fastest run
 ev["feasible"], ev["gpus"], ev["wall_d"], ev["bottleneck"]
 
 op = max_compute_operating_point(with_cfg(cfg, stock_gpus=100_000))
@@ -124,7 +124,8 @@ def fast_link_gpus(opts):
   plus details for tables, and is cached on disk.
 - Kinds: `bars` (grouped; `log`, `refs` for dashed reference lines, `inner` for text in the bars),
   `heatmap`, `tornado`, `hbars`, `multiples`, `lines` (numeric x on a log axis; `guides` for dashed
-  reference curves such as a roofline's walls, `marks` for labelled points; see 2v).
+  reference curves such as a roofline's walls, `marks` for labelled points, `bands` for shaded ranges; see 2v,
+  4b), `ranges` (pessimistic/optimistic bars from a default, with Monte Carlo intervals; see 4a), `panels` (maximum compute and GPUs side by side; see 4c).
 - `min_gpus` and `max_compute` spend the config's maximum staleness (2 by default, `--set staleness=4` to change
   it) at its best `(k_rollout, k_broadcast)` split, reported in those two columns. Setting either one yourself
   (`--set k_rollout=2`), or `k_broadcast=0` for on-policy, keeps your values. `required_link` uses the config's own.
@@ -133,6 +134,13 @@ def fast_link_gpus(opts):
 
 Then `python -m analysis build fast_link_gpus`, and `python -m analysis build` to refresh the
 dashboard. Commit the regenerated `results/` with the code (the `--full` tests check they match).
+
+## Change the sensitivity ranges
+
+`analysis/figures/sensitivity.py`: `RANGES` holds the bounds of every input, `ONE_AT_A_TIME` and `WORKLOADS` the bars
+of 4a, `STAGES` and `POLICY_TARGETS` the groups of 4c and 4d, and `DRAWS` and `BAND_DRAWS` the Monte Carlo sizes. After any change to the model, the two charts re-solve about 1,300
+points (under 30 seconds); an unchanged model reads them from `.cache/`. The paper's sensitivity tables come from
+`experiments/sensitivity/`.
 
 ## Add a validation run
 
@@ -159,7 +167,7 @@ Seconds: solver invariants on a sample of configs, the 13 golden headline number
 python -m pytest --full
 ```
 
-About 15 minutes (most of it the lag charts 2w/2x re-solved under each config): the 864-point invariant gate with penalties off, async and relay, a check that
+About 3 minutes: the 864-point invariant gate with penalties off, async and relay, a check that
 every `results/tables/*.csv` matches what the code produces now, the explorer run headlessly
 (default settings and a model that misses most windows), and every figure rendered under five
 contrasting configs with no overlapping or off-figure text (`tests/test_render.py`; add a config there
@@ -179,4 +187,4 @@ when you mean the model to.
 
 `.cache/` holds solver results (keyed by a hash of the model code, so editing the model invalidates
 them) and a fingerprint of every drawn figure (so unchanged figures are skipped). Deleting it is
-always safe; the next build just takes 2-3 minutes.
+always safe; the next build just takes about a minute.

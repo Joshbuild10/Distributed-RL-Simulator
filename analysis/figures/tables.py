@@ -52,9 +52,9 @@ def table_runs(opts):
             rows.append({"target": t, "C_RL": f"{c:.1e}",
                          "batch": fmt_count(cfg.prompts_per_batch * cfg.responses_per_prompt),
                          "window": f"{w} d", **_run_cols(min_gpus(cfg, w))})
-    return Table("A1", "Every target x window: the minimum cluster or the full-stock floor" + _on(opts),
+    return Table("A1", "Every target x window: the minimum cluster, or the fewest GPUs near the fastest run" + _on(opts),
                  _gpu_cols(pd.DataFrame(rows).fillna("").set_index("target"), opts),
-                 caption="* misses the window: GPUs and wall-clock are the full stock's fastest run. "
+                 caption="* misses the window: the fewest GPUs within 1% of the fastest possible run. "
                          + BATCH_MODES[opts.batch_mode])
 
 
@@ -145,8 +145,8 @@ def table_sites(opts, window_d=90):
     return Table("A6", f"Sites needed under a per-site power cap ({window_d} days)" + _on(opts),
                  _gpu_cols(pd.DataFrame(rows).fillna("").set_index("target"), opts),
                  caption=f"A site must stay under the cap to avoid the detection tier, so more sites means more "
-                         f"exposure. Facility draw: board W x 1.96 server overhead x 1.2 PUE. * misses the window: the full stock's "
-                         f"fastest run.")
+                         f"exposure. Facility draw: board W x 1.96 server overhead x 1.2 PUE. * misses the window: the fewest GPUs "
+                         f"within 1% of the fastest possible run.")
 
 
 @register("table_latency_wall", "A")

@@ -70,7 +70,7 @@ with st.sidebar:
     st.caption("Chart-specific levers win over these: a decentralised-vs-centralised chart sets its own link "
                "and node size, and validation anchors keep their published configs.")
 
-sections = list(SECTIONS)
+sections = [s for s in SECTIONS if s != "4"]      # sensitivity: a Monte Carlo that takes minutes per setting
 sec = st.segmented_control("Section", sections, default="2", format_func=lambda s: f"{s} · {SECTIONS[s]}")
 if sec in SECTION_NOTES:
     st.markdown(SECTION_NOTES[sec])

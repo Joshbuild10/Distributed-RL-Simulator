@@ -7,7 +7,7 @@ sweep.py -- One engine for every chart and table: expand axes into points, evalu
 
 Every metric returns the same three plotting columns, so any renderer can draw any metric:
     value     the number plotted; NaN when the point misses its criterion
-    fallback  drawn hollow instead (e.g. the GPUs that reach the fastest achievable wall-clock)
+    fallback  drawn hollow instead (e.g. the fewest GPUs within 1% of the fastest achievable wall-clock)
     note      short text for a hollow or missing bar ("173 d", "no-fit", "unbounded")
 plus metric-specific columns (wall_d, bottleneck, eta, ...) that tables use.
 """
@@ -17,8 +17,8 @@ import threading
 
 import pandas as pd
 
-from feasibility import (evaluate, max_compute_operating_point, steps_and_c_rl, best_lag_split, with_cfg,
-                         required_bcast_mbps)
+from feasibility import (evaluate, max_compute_operating_point, steps_and_c_rl, best_lag_split, best_lag_evaluate,
+                         with_cfg, required_bcast_mbps)
 from specs import AlgoSpec
 from . import cache
 from .spec import fmt_duration
@@ -81,15 +81,17 @@ def best_split(cfg, solve=max_compute_operating_point, score=lambda op: op["t_st
 
 
 def _evaluate_split(cfg, window_s):
-    """evaluate at its best split: the fewest GPUs that make the window, else the fastest wall-clock."""
-    return best_split(cfg, lambda c: evaluate(c, window_s),
-                      lambda ev: ev["gpus"] if ev["feasible"] else cfg.stock_gpus + ev["wall_s"])
+    """evaluate at its best split: the fewest GPUs that make the window, else within 1% of the fastest."""
+    if (cfg.k_broadcast, cfg.k_rollout) == (1, 1):
+        return best_lag_evaluate(cfg, AlgoSpec(staleness=cfg.staleness).max_lag, window_s)
+    return dict(k_rollout=cfg.k_rollout, k_broadcast=cfg.k_broadcast, result=evaluate(cfg, window_s))
 
 
 # --- metrics ------------------------------------------------------------------------------------
 def min_gpus(cfg, window_d):
-    """Minimum GPUs to finish cfg's target in window_d. A miss keeps the GPUs that reach the fastest
-    achievable wall-clock as a hollow fallback, labelled with that wall-clock."""
+    """Minimum GPUs to finish cfg's target in window_d. A miss keeps the fewest GPUs within 1% of the fastest
+    achievable wall-clock (solver.NEAR_FASTEST) as a hollow fallback, labelled with that fastest wall-clock.
+    The other columns describe the cluster drawn, so its wall_d is up to 1% above fastest_d."""
     best = cfg and cached(_evaluate_split, cfg, window_d * DAY)
     if not best:
         return {**_plot(note="no-fit"), "status": "nofit"}
@@ -101,7 +103,8 @@ def min_gpus(cfg, window_d):
                   k_rollout=best["k_rollout"], k_broadcast=best["k_broadcast"])
     if ev["feasible"]:
         return {**_plot(value=ev["gpus"]), "status": "ok", **common}
-    return {**_plot(fallback=ev["gpus"], note=fmt_duration(ev["wall_d"] * DAY)), "status": "infeas", **common}
+    return {**_plot(fallback=ev["gpus"], note=fmt_duration(ev["fastest_s"])), "status": "infeas", **common,
+            "fastest_d": ev["fastest_d"]}
 
 
 def max_compute(cfg, stock, window_d):

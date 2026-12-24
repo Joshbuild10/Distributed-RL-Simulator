@@ -1,0 +1,81 @@
+%%% BEGIN dense
+\textbf{Default} &  & \textbf{2.6} & \textbf{38k} & \textbf{4,144} & \textbf{105k} \\
+\addlinespace
+\multicolumn{6}{@{}l}{\emph{Pessimistic for the evader}} \\
+Trainer / inference MFU & 40/30\% $\rightarrow$ 20/15\% & 2.6 & 38k & 5,296 & 135k \\
+Usable HBM & 100\% $\rightarrow$ 85\% & 2.6 & 38k & 5,856 & 151k \\
+Decoding speed & 1 $\rightarrow$ 0.75$\times$ & 2.6 & 38k & 5,152 & 186k \\
+ & 1 $\rightarrow$ 0.5$\times$ & 2.6 & 38k & 7,008 & 450k \\
+Link utilisation & 100\% $\rightarrow$ 70\% & 2.0 & 29k & 4,144 & -- \\
+Maximum staleness $k$ & 2 $\rightarrow$ 1 & 2.5 & 36k & 4,144 & -- \\
+Gradient compression & 150$\times$ $\rightarrow$ 50$\times$ & 2.6 & 38k & 4,144 & 105k \\
+Weight compression & 16$\times$ $\rightarrow$ 4$\times$ & 1.0 & 15k & 4,144 & -- \\
+\textbf{All of the above} &  & \textbf{0.46} & \textbf{7k} & \textbf{12k} & \textbf{--} \\
+\addlinespace
+\multicolumn{6}{@{}l}{\emph{Optimistic for the evader}} \\
+Speculative decoding & 2$\times$ faster rollouts & 3.1 & 46k & 2,720 & 68k \\
+FP8 & 1.5$\times$ faster rollouts & 5.2 & 77k & 2,016 & 49k \\
+Weight compression & 16$\times$ $\rightarrow$ 80$\times$ & 5.9 & 87k & 4,144 & 105k \\
+Maximum staleness $k$ & 2 $\rightarrow$ 16 & 12 & 179k & 4,144 & 105k \\
+\textbf{All of the above} &  & \textbf{12} & \textbf{179k} & \textbf{1,824} & \textbf{43k} \\
+\addlinespace
+\multicolumn{6}{@{}l}{\emph{Workload}} \\
+Response length & 20k $\rightarrow$ 10k & 1.5 & 46k & 2,752 & -- \\
+ & 20k $\rightarrow$ 50k & 6.3 & 33k & 7,424 & 204k \\
+Oversampling ratio & 1.5 $\rightarrow$ 1 & 2.4 & 38k & 3,536 & -- \\
+ & 1.5 $\rightarrow$ 3 & 3.3 & 38k & 5,568 & 167k \\
+\addlinespace
+\multicolumn{6}{@{}l}{\emph{Monte Carlo: median and 90\% range, or share of draws that reach the budget}} \\
+\multicolumn{2}{@{}l}{Efficiencies (MFU, HBM, decoding, link)} & 2.2 (1.9--2.6) & 33k (28--38k) & 100\% & 14\% \\
+\multicolumn{2}{@{}l}{\quad + compression, staleness, FP8, speculative} & 4.2 (1.3--8.5) & 62k (19--125k) & 100\% & 78\% \\
+\multicolumn{2}{@{}l}{\quad + workload} & 4.4 (1.4--14) & 59k (17--122k) & 100\% & 82\% \\
+%%% END dense
+%%% BEGIN moe
+\textbf{Default} &  & \textbf{2.1} & \textbf{61k} & \textbf{12k} \\
+\addlinespace
+\multicolumn{5}{@{}l}{\emph{Pessimistic for the evader}} \\
+Trainer / inference MFU & 40/30\% $\rightarrow$ 20/15\% & 2.1 & 61k & 13k \\
+Usable HBM & 100\% $\rightarrow$ 85\% & 2.1 & 61k & 13k \\
+Decoding speed & 1 $\rightarrow$ 0.75$\times$ & 2.1 & 60k & 15k \\
+ & 1 $\rightarrow$ 0.5$\times$ & 2.1 & 59k & 24k \\
+Link utilisation & 100\% $\rightarrow$ 70\% & 1.5 & 43k & 20k \\
+Maximum staleness $k$ & 2 $\rightarrow$ 1 & 1.4 & 39k & 15k \\
+Gradient compression & 150$\times$ $\rightarrow$ 50$\times$ & 1.6 & 46k & 12k \\
+Weight compression & 16$\times$ $\rightarrow$ 4$\times$ & 0.64 & 18k & -- \\
+\textbf{All of the above} &  & \textbf{0.24} & \textbf{7k} & \textbf{--} \\
+\addlinespace
+\multicolumn{5}{@{}l}{\emph{Optimistic for the evader}} \\
+Speculative decoding & 2$\times$ faster rollouts & 2.2 & 62k & 6,448 \\
+FP8 & 1.5$\times$ faster rollouts & 3.6 & 103k & 6,784 \\
+Weight compression & 16$\times$ $\rightarrow$ 80$\times$ & 6.3 & 181k & 12k \\
+Maximum staleness $k$ & 2 $\rightarrow$ 16 & 6.3 & 181k & 11k \\
+\textbf{All of the above} &  & \textbf{6.3} & \textbf{181k} & \textbf{3,696} \\
+\addlinespace
+\multicolumn{5}{@{}l}{\emph{Workload}} \\
+Response length & 20k $\rightarrow$ 10k & 0.98 & 62k & -- \\
+ & 20k $\rightarrow$ 50k & 6.9 & 58k & 14k \\
+Oversampling ratio & 1.5 $\rightarrow$ 1 & 2.0 & 61k & 9,312 \\
+ & 1.5 $\rightarrow$ 3 & 2.7 & 60k & 18k \\
+\addlinespace
+\multicolumn{5}{@{}l}{\emph{Monte Carlo: median and 90\% range, or share of draws that reach the budget}} \\
+\multicolumn{2}{@{}l}{Efficiencies (MFU, HBM, decoding, link)} & 1.8 (1.5--2.1) & 52k (44--60k) & 100\% \\
+\multicolumn{2}{@{}l}{\quad + compression, staleness, FP8, speculative} & 2.5 (0.75--4.7) & 71k (22--134k) & 91\% \\
+\multicolumn{2}{@{}l}{\quad + workload} & 2.8 (0.83--10) & 71k (22--132k) & 90\% \\
+%%% END moe
+%%% BEGIN workloads
+\multicolumn{6}{@{}l}{\emph{Llama-3.1-405B (dense)}} \\
+20k response (default) & 16$\times$ & 2.6 & 38k & 4,144 & 105k \\
+ & 80$\times$ & 5.9 & 87k & 4,144 & 105k \\
+50k response & 16$\times$ & 6.3 & 33k & 7,424 & 204k \\
+ & 80$\times$ & 8.0 & 41k & 7,424 & 204k \\
+40k context + 10k response & 16$\times$ & 8.2 & 45k & 2,688 & 65k \\
+ & 80$\times$ & 22 & 120k & 2,688 & 65k \\
+\addlinespace
+\multicolumn{6}{@{}l}{\emph{Llama 4 402B (17B active parameters)}} \\
+20k response (default) & 16$\times$ & 0.21 & 61k & 12k & -- \\
+ & 80$\times$ & 0.63 & 181k & 12k & -- \\
+50k response & 16$\times$ & 0.69 & 58k & 14k & -- \\
+ & 80$\times$ & 2.2 & 181k & 14k & -- \\
+40k context + 10k response & 16$\times$ & 0.66 & 62k & 4,880 & -- \\
+ & 80$\times$ & 1.9 & 181k & 4,880 & -- \\
+%%% END workloads

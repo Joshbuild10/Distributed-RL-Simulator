@@ -11,8 +11,8 @@ is a knob: see FeasConfig.
 RESULT MODEL: every table goes through evaluate(cfg, window), which ALWAYS returns one operating
 point, so a scenario that misses the window is never just "infeasible":
     feasible   -> the minimum cluster that hits the window
-    infeasible -> the full stock at optimal split = the fastest achievable wall-clock ("days to
-                  expend the FLOPs") and the trainer:rollout ratio at that floor
+    infeasible -> the minimum cluster within 1% of the fastest wall-clock the stock can reach, and that
+                  wall-clock ("days to expend the FLOPs") as fastest_d
     no-fit     -> the weights exceed one serving group, or the replica exceeds one trainer node;
                   either needs parallelism this model does not represent, so it is unrepresentable
                   rather than slow.
@@ -34,4 +34,4 @@ from .models import MODELS, DEFAULT_MODEL, smallest_fitting_gpu
 from .config import FeasConfig, with_cfg, config_lines
 from .solver import (per_step_flop, n_steps, gpus_of, total_time, min_gpus_for_tsb, optimal_split, min_cluster,
                      min_wall_full_stock, evaluate, required_bcast_mbps, max_compute_operating_point,
-                     steps_and_c_rl, lag_splits, best_lag_split)
+                     steps_and_c_rl, lag_splits, best_lag_split, best_lag_evaluate)

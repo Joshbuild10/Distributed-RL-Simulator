@@ -320,6 +320,14 @@ def _lines(fig, ax, t):
             xs, vs = zip(*pts)
             ax.plot(xs, vs, "-o", color=col, lw=1.4, ms=3.2, zorder=3)
             ys += vs
+    shade = 0.0                                               # opacity where the bands so far overlap
+    for i, (label, lo, hi) in enumerate(fig.bands):
+        d = fig.data.dropna(subset=[lo, hi]).sort_values(fig.x)
+        a = 0.35 if i == 0 else 0.55
+        ax.fill_between([float(x) for x in d[fig.x]], d[lo], d[hi], color=t["s0"], alpha=a, linewidth=0, zorder=1)
+        shade = 1 - (1 - shade) * (1 - a)
+        handles.append(Patch(color=t["s0"], alpha=shade, linewidth=0, label=label))
+        ys += [float(v) for c in (lo, hi) for v in d[c] if v > 0]
     for g, (label, pts) in enumerate(fig.guides):
         ls = GUIDE_STYLES[g % len(GUIDE_STYLES)]
         ax.plot(*zip(*pts), color=t["muted"], lw=0.9, ls=ls, zorder=2)
@@ -338,6 +346,8 @@ def _lines(fig, ax, t):
         ax.set_yscale("log")
         if ys:
             ax.set_ylim(min(ys) / 1.6, max(ys) * 1.8)
+        if fig.refs:
+            _ref_labels(ax, [r for r in fig.refs if ax.get_ylim()[0] < r[1] < ax.get_ylim()[1]], t, True)
         _log_axis(ax.yaxis, fig.fmt, *ax.get_ylim())
     else:
         ax.set_ylim(0, max(ys) * 1.2 if ys else 1)
@@ -348,7 +358,150 @@ def _lines(fig, ax, t):
     _legend(ax, handles, max_cols=3)
 
 
-_KINDS = {"bars": _bars, "heatmap": _heatmap, "tornado": _tornado, "hbars": _hbars, "lines": _lines}
+SIDE_X = 1.10                                # ranges: centre of the right-hand text column, in axes widths
+
+
+def _ranges(fig, ax, t):
+    """One bar per row, from the default out to the values under a pessimistic and an optimistic setting,
+    under group headings. Rows with quartiles are drawn as intervals: median, 50% and 5-95% ranges."""
+    rows = [fig.data.iloc[i] for i in range(len(fig.data))]
+    base = float(rows[0]["value"])                                    # the first row is the default
+    seen = [float(r[k]) for r in rows for k in ("lo", "value", "hi") if _num(r[k]) and r[k] > 0]
+    unit = math.floor(math.log10(base))
+    def lab(v):
+        v /= 10 ** unit
+        return f"{v:.0f}" if v >= 9.95 else f"{v:.1f}" if v >= 0.995 else f"{v:.2g}"
+    fs, tr = 6.5, ax.get_yaxis_transform()
+    text = lambda x, y, s, ha="left", dx=0, **kw: ax.annotate(
+        s, (x, y), xytext=(dx, 0), textcoords="offset points", ha=ha, va="center", fontsize=fs, **kw)
+    y, group, ticks = 0.0, rows[0][fig.series], []
+    for r in rows:
+        interval = _num(r.get("q25"))
+        if r[fig.series] != group:
+            group = r[fig.series]
+            y += 0.1
+            ax.annotate(group, (0, y), xycoords=tr, xytext=(4, 0), textcoords="offset points", va="center",
+                        fontsize=7, fontweight="bold", color=t["muted"], zorder=5,
+                        bbox=dict(facecolor=t["bg"], edgecolor="none", pad=1))
+            if interval:
+                ax.annotate("reached in", (SIDE_X, y), xycoords=tr, ha="center", va="center", fontsize=fs, color=t["muted"])
+            y += 0.75
+        lo, hi = (float(r[k]) if _num(r[k]) and r[k] > 0 else None for k in ("lo", "hi"))
+        first = not ticks
+        if first:
+            text(base, y, lab(base), dx=3, fontweight="bold")
+        elif interval:
+            x0 = lo or min(seen)
+            ax.plot([x0, hi], [y, y], color=t["s1"], linewidth=1.2, zorder=2)
+            ax.plot([max(float(r["q25"]), x0), r["q75"]], [y, y], color=t["s1"], linewidth=5, solid_capstyle="butt", zorder=2)
+            ax.plot(r["value"], y, "o", markersize=6, color=t["bg"], markeredgecolor=t["s1"], markeredgewidth=1.4, zorder=4)
+            text(x0, y, lab(lo) if lo else "0", "right", -4)
+            text(hi, y, lab(hi), dx=4)
+        else:
+            neutral = group == "Workload"
+            for v, role in ((lo, "s2"), (hi, "s3")):
+                if v and abs(math.log(v / base)) > 0.012:
+                    ax.barh(y, v - base, left=base, height=0.5, color=t["s1" if neutral else role], linewidth=0, zorder=2)
+            ends = [v for v in (lo, hi) if v]
+            if ends and min(ends) < base / 1.012:
+                text(min(ends), y, lab(min(ends)), "right", -3)
+            if ends and max(ends) > base * 1.012:
+                text(max(ends), y, lab(max(ends)), dx=3)
+            if ends and all(abs(math.log(v / base)) <= 0.012 for v in ends):
+                text(base, y, "no change", dx=4, color=t["muted"])
+        ax.annotate(r["side"], (SIDE_X, y), xycoords=tr, ha="center", va="center", fontsize=fs,
+                    fontweight="bold" if first else "normal")
+        ticks.append((y, fig.x_fmt(r[fig.x])))
+        y += 1
+    ax.annotate(fig.side_label, (SIDE_X, 1.0), xycoords="axes fraction", xytext=(0, 1), textcoords="offset points",
+                ha="center", va="bottom", fontsize=fs, fontweight="bold")
+    ax.axvline(base, color=t["fg"], linewidth=0.8, zorder=3)
+    ax.set_xscale("log")
+    ax.set_xlim(min(seen) / 1.8, max(seen) * 1.7)
+    ax.xaxis.set_major_locator(LogLocator(base=10, subs=(1, 3), numticks=12))
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: tex_sci(v)))
+    ax.xaxis.set_minor_formatter(NullFormatter())
+    ax.xaxis.set_minor_locator(LogLocator(base=10, subs=(1,), numticks=12))
+    ax.set_yticks([k for k, _ in ticks], [s for _, s in ticks])
+    ax.tick_params(axis="y", length=0)
+    ax.set_ylim(y - 0.3, -0.5)
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", visible=True)
+    ax.set_xlabel(f"{fig.xlabel}; labels in $10^{{{unit}}}$")
+    _legend(ax, [Patch(color=t["s2"], label=fig.labels[0]), Patch(color=t["s3"], label=fig.labels[1])])
+
+
+def _panels(fig, axes, t, f):
+    """Two panels sharing their rows: bars from the default to each side's value, left for the maximum
+    compute and right for the GPUs a budget needs. Infeasible budgets are pale bars to the panel's edge. A
+    tested side that does not move says so on its own side of the default, so no mark means not tested."""
+    d = fig.data
+    base = d[d[fig.x] == "Default"].iloc[0]
+    rows = [c for c in fig.categories() if c != "Default"]
+    unit = math.floor(math.log10(base["value"]))
+    def sci(v):
+        v /= 10 ** unit
+        return f"{v:.0f}" if v >= 9.95 else f"{v:.1f}" if v >= 0.995 else f"{v:.2g}"
+    def count(v):
+        return f"{v / 1e6:g}M" if v >= 1e6 else f"{v / 1e3:.0f}k" if v >= 9_950 else f"{v:,.0f}"
+    for ax, col, lab in zip(axes, ("value", "gpus"), (sci, count)):
+        zero = float(base[col]) if _num(base[col]) else None
+        seen = [float(v) for v in d[col] if _num(v) and v > 0] or [1e4, 1e6]
+        lo, hi = min(seen) / 1.6, max(seen) * 1.75
+        origin = zero or hi                                          # an unreachable default sits at the edge
+        note = lambda x, y, s, **kw: ax.annotate(s, (x, y), textcoords="offset points", va="center", fontsize=6.5, **kw)
+        for y, row in enumerate(rows):
+            sides = [(r[fig.series], float(r[col]) if _num(r[col]) and r[col] > 0 else None)
+                     for _, r in d[d[fig.x] == row].iterrows()]
+            moved = [(s, v) for s, v in sides if (v or hi) and abs(math.log((v or hi) / origin)) > 0.012]
+            split = len(moved) == 2 and len({(v or hi) > origin for _, v in moved}) == 1     # both on one side
+            for s, v in moved:
+                role = "s2" if s == fig.labels[0] else "s3"
+                yy, h = (y + (-0.19 if role == "s2" else 0.19), 0.36) if split else (y, 0.62)
+                end = v or hi
+                ax.barh(yy, end - origin, left=origin, height=h, color=t[role if v else "infeas"], linewidth=0, zorder=2)
+                if v:
+                    note(v, yy, lab(v), xytext=(3 if v > origin else -3, 0), ha="left" if v > origin else "right", zorder=4)
+                else:
+                    note(math.sqrt(origin * hi), yy, "infeasible", xytext=(0, 0), ha="center", zorder=4)
+            if zero is None:
+                if not moved:
+                    note(origin, y, "infeasible", xytext=(-4, 0), ha="right", color=t["muted"])
+                continue
+            for s, v in sides:
+                if (s, v) in moved:
+                    continue
+                pess = s == fig.labels[0]
+                right = pess == (col == "gpus")                      # worse is less compute, or more GPUs
+                change = (v / zero - 1) * 100
+                note(origin, y, "no change" if abs(change) < 0.05 else f"{change:+.1f}%".replace("-", "\u2212"),
+                     xytext=(4 if right else -4, 0), ha="left" if right else "right", color=t["s2" if pess else "s3"], zorder=4)
+        ax.axvline(origin, color=t["fg"], linewidth=0.9, zorder=3)
+        ax.annotate(f"Default {lab(zero)}" if zero else "Default: infeasible", (origin, 1), xycoords=("data", "axes fraction"),
+                    xytext=(0, 2), textcoords="offset points", ha="center" if zero else "right", va="bottom", fontsize=6.5)
+        ax.set_xscale("log")
+        ax.set_xlim(lo, hi)
+        if col == "value":
+            ax.xaxis.set_major_locator(LogLocator(base=10, subs=(1, 3), numticks=12))
+            ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v / 10 ** unit:g}"))
+        else:
+            ax.xaxis.set_major_locator(LogLocator(base=10, subs=(1, 2, 5) if hi / lo < 100 else (1,), numticks=12))
+            ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: count(v)))
+        ax.xaxis.set_minor_formatter(NullFormatter())
+        ax.minorticks_off()
+        ax.set_ylim(len(rows) - 0.4, -0.6)
+        ax.set_yticks(range(len(rows)), [fig.x_fmt(r) for r in rows] if col == "value" else [""] * len(rows))
+        ax.tick_params(axis="y", length=0)
+        ax.grid(axis="y", visible=False)
+        ax.grid(axis="x", visible=True)
+    axes[0].set_xlabel(f"{fig.xlabel} ($10^{{{unit}}}$ FLOP)")
+    axes[1].set_xlabel(fig.right_label)
+    f.legend(handles=[Patch(color=t["s2"], label=f"{fig.labels[0]} for the evader"),
+                      Patch(color=t["s3"], label=f"{fig.labels[1]} for the evader")],
+             loc="outside upper left", ncols=2, frameon=False, handlelength=1.1)
+
+
+_KINDS = {"bars": _bars, "heatmap": _heatmap, "tornado": _tornado, "hbars": _hbars, "lines": _lines, "ranges": _ranges}
 
 
 def _height(fig):
@@ -359,6 +512,10 @@ def _height(fig):
         return 0.28 * len(fig.series_values()) + 1.25
     if fig.kind in ("tornado", "hbars"):
         return 0.27 * n + 0.95
+    if fig.kind == "panels":
+        return 0.26 * (n - 1) + 0.95
+    if fig.kind == "ranges":
+        return 0.2 * (n + 0.85 * (len(fig.series_values()) - 1)) + 0.95
     return 2.35 if fig.kind == "multiples" else 2.9
 
 
@@ -378,6 +535,9 @@ def _draw(fig, theme, title, width, scale=1.0):
         f = _figure(size)
         axes = f.subplots(1, len(fig.categories()))
         _multiples(fig, axes, t, f)
+    elif fig.kind == "panels":
+        f = _figure(size)
+        _panels(fig, f.subplots(1, 2), t, f)
     else:
         f = _figure(size)
         ax = f.subplots()

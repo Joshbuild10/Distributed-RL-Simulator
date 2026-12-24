@@ -1,12 +1,14 @@
 """Every figure renders under contrasting configs with no exception, no overlapping text and no text
 off the figure. Catches the label-layout regressions that only show under non-default settings."""
 import itertools
+import os
+from concurrent.futures import ProcessPoolExecutor
 
 import matplotlib
 import pytest
 
 from analysis import figures  # noqa: F401  (registers everything)
-from analysis import render
+from analysis import render, sweep
 from analysis.scenarios import Options
 from analysis.spec import REGISTRY, Fig
 from analysis.theme import rc
@@ -57,18 +59,34 @@ def layout_problems(f):
     return over + [f"{s!r} off the figure" for s in off]
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("config", list(CONFIGS))
-def test_figures_render_cleanly(config):
+def _check(config):
+    """Every layout problem under one config. Runs in a worker process."""
+    theme = ("light", "dark")[list(CONFIGS).index(config) % 2]          # layout is theme-independent
     problems = []
     for name in FIGS:
         it = REGISTRY[name][1](CONFIGS[config])
         assert isinstance(it, Fig)
-        theme = ("light", "dark")[list(CONFIGS).index(config) % 2]   # layout is theme-independent
+        sweep.flush()                                                   # an interrupted run keeps its solves
         with matplotlib.rc_context(rc(theme)):
             f = render._draw(it, theme, False, render.WIDTH_IN)
             f.canvas.draw()
             problems += [f"{it.id} {theme}: {p}" for p in layout_problems(f)]
+    return problems
+
+
+@pytest.fixture(scope="module")
+def layout_runs(request):
+    """The selected configs, checked in parallel: one process each."""
+    wanted = [i.callspec.params["config"] for i in request.session.items
+              if getattr(i, "originalname", "") == "test_figures_render_cleanly"]
+    with ProcessPoolExecutor(min(len(wanted), os.cpu_count() or 1)) as pool:
+        yield {c: pool.submit(_check, c) for c in wanted}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("config", list(CONFIGS))
+def test_figures_render_cleanly(config, layout_runs):
+    problems = layout_runs[config].result()
     assert not problems, "\n".join(problems[:30])
 
 

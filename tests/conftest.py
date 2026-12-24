@@ -14,9 +14,8 @@ def pytest_collection_modifyitems(config, items):
             it.add_marker(skip)
 
 
-def pytest_sessionfinish(session, exitstatus):
-    """Persist solver results computed during the run (the render test's non-default configs, the
-    explorer's), so the next run starts warm. Results are keyed by the model-code hash, so a code
-    change still recomputes them."""
+def pytest_runtest_logfinish(nodeid, location):
+    """Persist solver results after every test, so the next run starts warm even if this one is interrupted.
+    Results are keyed by the model-code hash, so a code change still recomputes them."""
     from analysis import sweep
     sweep.flush()

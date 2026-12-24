@@ -9,7 +9,7 @@ departs from it, and the register of known gaps. The equations themselves are in
 | Spec item (working doc §Appendix B) | Where | Status |
 |---|---|---|
 | `T_step = max(T_rollout+T_verify, T_update, T_broadcast)` async | `model.simulate` | ✅ when `algo.k_broadcast >= 1` |
-| serial (sum) when on-policy | `model.simulate` | ✅ when `k_broadcast = 0`; solver partitions the budget to match |
+| serial (sum) when on-policy | `model.simulate` | ✅ when `k_broadcast = 0`; the solver sizes against this same sum |
 | `N_steps = ceil(N_prompts/batch) · epochs` | `model.n_steps` | ✅ (`n_steps_override` wins) |
 | `C_update = (3+recomp_act+recomp_old)(C_layers + C_attn)` | `model.training_compute` | ✅ |
 | `C_layers = 2·P_active·tok_batch` | `model.training_compute` | ✅ |
@@ -23,10 +23,10 @@ departs from it, and the register of known gaps. The equations themselves are in
 | `T_rollout = (…)·n_microbatches·ω` | `model.rollout_terms` | ✅ (see deviation 1); ω enters as `ω·B` sequences in the waves, so oversampling fills spare groups in parallel rather than multiplying time |
 | `T_verify` rule- and model-based | `model.verify_time` | ✅ |
 | `T_broadcast = vol/bw + latency` | `model.broadcast_time` | ✅ one-directional (Rahman's has ×2) |
-| Policy age (= max lag `staleness`; default `2 k_broadcast + k_rollout - 1`, full overlap) | `model.simulate`, `AlgoSpec.max_lag` | ✅ reported as `policy_age`; below full overlap the version chain can set the step; **not wired into `N_steps`** |
+| Policy age (= max lag `staleness`; default `2 k_broadcast + k_rollout - 1`, full overlap) | `model.simulate`, `AlgoSpec.max_lag` | ✅ reported as `policy_age`; below full overlap the staleness limit `T_stale` (the "version chain" in the code) can set the step; **not wired into `N_steps`** |
 | Rollout pipelining `k_rollout` (batches in generation at once) | `model.rollout_terms` | ✅ `k_rollout x ω·B` sequences in flight, `T_rollout ÷ k_rollout`; `solver.best_lag_split` splits a max-lag budget |
-| Mode: target time/FLOP → required nodes | `feasibility.min_cluster` | ✅ |
-| Mode: optimal trainer:inference split | `feasibility.optimal_split` | ✅ derived exactly (no preset fraction grid) |
+| Mode: target time/FLOP → required nodes | `feasibility.min_cluster` | ✅; a missed window is sized to within 1% of the fastest run (`solver.NEAR_FASTEST`) |
+| Mode: optimal trainer:inference split | `feasibility.optimal_split` | ✅ searched over every trainer size (no preset fraction grid) |
 | Inference tensor parallelism across nodes | `model.rollout_terms`, `HWSpec.inf_tp` | ✅ serving group of `inf_tp` nodes, one weight copy |
 
 ## Deliberate deviations from the spec (do not "fix")

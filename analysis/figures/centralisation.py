@@ -162,7 +162,8 @@ def walls_roofline(opts):
 
 
 # --- Off-policy lag ---------------------------------------------------------------------------------
-LAGS = (0, 1, 2, 4, 16)
+LAGS = (0, 1, 2, 8, 16)
+LAG_STOCKS = (10_000, 100_000, 1_000_000)          # smaller stocks are GPU-bound: lag past 1 changes nothing
 
 
 def _lag_label(k):
@@ -170,7 +171,7 @@ def _lag_label(k):
 
 
 def _lag_max(fig_id, title, opts, setup, caption):
-    data = sweep({"stock": list(STOCKS), "max_lag": list(LAGS)},
+    data = sweep({"stock": list(LAG_STOCKS), "max_lag": list(LAGS)},
                  lambda p: max_compute_lag(scenario(opts, setup), p["stock"], WINDOW_D, p["max_lag"]))
     return Fig(fig_id, title, "bars", data, x="stock", series="max_lag", ylabel="RL compute (FLOP)",
                xlabel="GPU stock", fmt="sci", refs=target_refs(), x_fmt=stock_label, series_fmt=_lag_label,
@@ -186,13 +187,7 @@ LAG_NOTE = ("Each lag budget k is spent at its best split between the broadcast 
 def lag_dec(opts):
     return _lag_max("2w", "Off-policy lag vs maximum RL compute: decentralised (180 days)", opts, "decentralised",
                     caption=LAG_NOTE + " Lag only helps once the latency walls bind; the gradient all-reduce "
-                                       "caps it at long lags.")
-
-
-@register("lag_cen", "2.1")
-def lag_cen(opts):
-    return _lag_max("2x", "Off-policy lag vs maximum RL compute: centralised (180 days)", opts, "centralised",
-                    caption=LAG_NOTE + " " + CEN_NOTE)
+                                       "caps it at long lags. A centralised run gains nothing past lag 2 at any stock.")
 
 
 # --- Steps, not FLOP --------------------------------------------------------------------------------

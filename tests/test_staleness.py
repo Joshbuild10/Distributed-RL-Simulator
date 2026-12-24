@@ -109,7 +109,7 @@ def test_charts_use_the_best_split():
         cfg = with_cfg(BASE, target_c_rl=2.5e26, **kw)
         row, ev = min_gpus(cfg, 180), evaluate(cfg, 180 * 86400)
         assert (row["status"] == "ok") >= ev["feasible"]
-        assert row["gpus"] <= ev["gpus"] if ev["feasible"] else row["wall_d"] <= ev["wall_d"] * (1 + 1e-4)
+        assert row["gpus"] <= ev["gpus"] if ev["feasible"] else row.get("fastest_d", row["wall_d"]) <= ev["fastest_d"] * (1 + 1e-4)
 
 
 def test_explicit_splits_are_kept():

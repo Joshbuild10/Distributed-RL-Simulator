@@ -14,13 +14,13 @@ o3,1.0e+24,10k,yes,288,0.02%,44:56,4.82k,170 d,$2.35M,update,51 min,51 min,50 mi
 o3,1.0e+24,50k,yes,736,0.05%,17:83,822,180 d,$6.35M,rollout+verify,5.2 h,4.9 h,5.2 h,7 min
 o3,1.0e+24,100k,yes,"1,232",0.08%,10:90,333,178 d,$10.5M,rollout+verify,12.8 h,12.0 h,12.8 h,7 min
 o3,1.0e+24,500k,no-fit,,,,,,,,,,,
-Grok-3-Reasoning,2.5e+25,1k,NO*,"15,440*",1.03%,21:79,198k,586 d,-,version chain,4 min,86.9 s,10.7 s,3 min
+Grok-3-Reasoning,2.5e+25,1k,NO*,"6,464*",0.43%,48:52,198k,591 d,-,version chain,4 min,87.4 s,23.4 s,3 min
 Grok-3-Reasoning,2.5e+25,10k,yes,"7,456",0.50%,41:59,30.1k,177 d,$63.4M,update,8 min,8 min,7 min,7 min
 Grok-3-Reasoning,2.5e+25,50k,yes,"20,560",1.37%,15:85,5.14k,174 d,$172M,update,49 min,49 min,44 min,7 min
 Grok-3-Reasoning,2.5e+25,100k,yes,"31,168",2.08%,10:90,2.08k,177 d,$264M,version chain,2.0 h,2.0 h,2.0 h,7 min
 Grok-3-Reasoning,2.5e+25,500k,no-fit,,,,,,,,,,,
-Grok-4,2.5e+26,1k,NO*,"1,255,792*",83.72%,1:99,495k,4 y,-,version chain,4 min,86.9 s,13.8 s,3 min
-Grok-4,2.5e+26,10k,NO*,"645,040*",43.00%,12:88,75.3k,296 d,-,version chain,6 min,86.9 s,95.7 s,3 min
+Grok-4,2.5e+26,1k,NO*,"25,552*",1.70%,49:51,495k,4 y,-,version chain,4 min,86.9 s,27.8 s,3 min
+Grok-4,2.5e+26,10k,NO*,"240,768*",16.05%,30:70,75.3k,297 d,-,version chain,6 min,86.9 s,3 min,3 min
 Grok-4,2.5e+26,50k,yes,"204,464",13.63%,15:85,12.8k,180 d,$1.77e+03M,update,20 min,20 min,18 min,7 min
-Grok-4,2.5e+26,100k,yes,"379,520",25.30%,9:91,5.21k,180 d,$3.28e+03M,rollout+verify,50 min,43 min,50 min,7 min
+Grok-4,2.5e+26,100k,yes,"379,264",25.28%,9:91,5.21k,180 d,$3.28e+03M,rollout+verify,50 min,43 min,50 min,7 min
 Grok-4,2.5e+26,500k,no-fit,,,,,,,,,,,

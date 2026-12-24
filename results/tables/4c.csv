@@ -1,0 +1,12 @@
+row,side,inputs,value,steps,gpus
+Default,,,2.6067122740375768e+26,38352.65104808878,105152.0
+Rollout generation,Pessimistic,"mfu_inf=0.5, hbm=0.85, decode=0.5",2.6006390175810586e+26,38263.29500832855,449584.0
+Rollout generation,Optimistic,"fp8=1, spec_dec=1",5.2070040744937805e+26,76610.83743842365,43456.0
+Weight update,Pessimistic,mfu_train=0.5,2.6067122740375768e+26,38352.65104808878,135104.0
+Weight broadcast,Pessimistic,"weight_comp=4, link=0.7",7.5475091766288915e+25,11104.677283202256,
+Weight broadcast,Optimistic,weight_comp=80,5.8954884386680224e+26,86740.53254679116,105152.0
+Gradient synchronisation,Pessimistic,grad_comp=50,2.6067122740375768e+26,38352.65104808878,105152.0
+Maximum staleness,Pessimistic,staleness=1,2.4732129769933365e+26,36388.47110935992,
+Maximum staleness,Optimistic,staleness=16,1.2163657389208715e+27,178964.32681242807,105152.0
+All together,Pessimistic,"mfu=0.5, hbm=0.85, decode=0.5, link=0.7, weight_comp=4, grad_comp=50, staleness=1",4.566391699235141e+25,6718.548461752091,
+All together,Optimistic,"weight_comp=80, staleness=16, fp8=1, spec_dec=1",1.2163657389208715e+27,178964.32681242807,43456.0
