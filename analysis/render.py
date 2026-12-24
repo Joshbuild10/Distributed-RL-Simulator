@@ -434,7 +434,7 @@ def _ranges(fig, ax, t):
 def _panels(fig, axes, t, f):
     """Two panels sharing their rows: bars from the default to each side's value, left for the maximum
     compute and right for the GPUs a budget needs. Infeasible budgets are pale bars to the panel's edge. A
-    tested side that does not move says so on its own side of the default, so no mark means not tested."""
+    tested side whose printed value does not move says so on its own side of the default, so no mark means not tested."""
     d = fig.data
     base = d[d[fig.x] == "Default"].iloc[0]
     rows = [c for c in fig.categories() if c != "Default"]
@@ -474,7 +474,7 @@ def _panels(fig, axes, t, f):
                 pess = s == fig.labels[0]
                 right = pess == (col == "gpus")                      # worse is less compute, or more GPUs
                 change = (v / zero - 1) * 100
-                note(origin, y, "no change" if abs(change) < 0.05 else f"{change:+.1f}%".replace("-", "\u2212"),
+                note(origin, y, "no change" if lab(v) == lab(zero) else f"{change:+.1f}%".replace("-", "\u2212"),
                      xytext=(4 if right else -4, 0), ha="left" if right else "right", color=t["s2" if pess else "s3"], zorder=4)
         ax.axvline(origin, color=t["fg"], linewidth=0.9, zorder=3)
         ax.annotate(f"Default {lab(zero)}" if zero else "Default: infeasible", (origin, 1), xycoords=("data", "axes fraction"),
