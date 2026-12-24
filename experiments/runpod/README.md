@@ -242,7 +242,7 @@ Terminate the pod.
 
 ## 3b. Session K: second 2-GPU night (2× H100 SXM, ~8-10 h unattended, ~$90-100)
 
-Four questions (RESULTS.md, options A and C, item 3, plus small-batch decode):
+Four questions (answers in RESULTS.md, findings 5 and 7-10):
 - **Rollout pipelining** (`ks1/2/4/8`, `kb1/4`): does a deeper off-policy age speed the step when the generator has
   spare concurrency (8 rollouts/step), and not when it is full (256)? It also tests whether NeMo's age 1 already
   overlaps two batches.

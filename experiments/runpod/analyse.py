@@ -12,6 +12,7 @@ command reads when runs/ is absent (e.g. a fresh clone).
     python experiments/runpod/analyse.py split                    # measured step vs gen:train split, vs the solver
     python experiments/runpod/analyse.py summary                  # every compared run in one table
     python experiments/runpod/analyse.py stages                   # every stage of every run, measured vs model
+    python experiments/runpod/analyse.py rollouts                 # rollout time per batch, under both KV reservations
     python experiments/runpod/analyse.py moebench                 # MoE vs dense layer benchmark (one GPU)
     python experiments/runpod/analyse.py moewidth                 # MoE efficiency vs model width (one GPU)
     python experiments/runpod/analyse.py archive                  # runs/ -> data/ (compact copy for git)
@@ -35,7 +36,7 @@ import math
 import re
 import statistics as st
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -763,6 +764,27 @@ def cmd_stages(a):
     print("\nm/p = measured / model (s). Rollout in update-bound runs is the slowest trajectory, capped at the step.")
 
 
+def cmd_rollouts(a):
+    """Rollout time per batch, measured the same way in every run: the first two batches start together on the initial
+    weights, before any trainer update, so half the time until both finish is one batch's share of the generators.
+    (Later trajectories overlap the next batch, so their durations overstate it.) Against the model reserving KV
+    for the longest response (peak, the default) and for the mean amount in use (expected: prompt + E[R] / 2)."""
+    print(f"{'run':<11}{'batch 1, 2 (s)':>15}{'per batch':>10}{'step':>6}{'peak':>6}{'expected':>9}{'err peak':>9}{'err exp':>8}"
+          f"{'step err peak / exp':>21}")
+    for i in STAGE_RUNS:
+        d = DATA / i
+        c = json.loads((d / "compare.json").read_text())
+        run = runs.Run(**json.loads((d / "run.json").read_text()))
+        traj = load_metrics(d)["train/trajectory_duration_s/max"]
+        first = [traj[s] for s in sorted(traj)[:2]]
+        m, step = max(first) / 2, c["measured"]["t_step"]
+        sc = scenario(run, c["er"], c["cv"], prompt_len=c["prompt"])
+        res = [model.simulate(replace(sc, algo=replace(sc.algo, kv_provisioning=k))) for k in ("peak", "expected")]
+        roll = [r.stages["rollout+verify"] for r in res]
+        print(f"{i:<11}{first[0]:>8.0f},{first[1]:>6.0f}{m:>10.0f}{step:>6.0f}{roll[0]:>6.0f}{roll[1]:>9.0f}"
+              f"{roll[0] / m - 1:>+9.0%}{roll[1] / m - 1:>+8.0%}{res[0].t_step / step - 1:>+13.0%} /{res[1].t_step / step - 1:>+5.0%}")
+
+
 def cmd_moebench(a):
     """pod/moe_layer_bench.py results: MoE vs dense layer stacks with equal active FLOPs, one GPU."""
     files = sorted(glob.glob(str(DATA / "moe_bench" / "*.json")))
@@ -993,9 +1015,9 @@ if __name__ == "__main__":
     s = sub.add_parser("predict"); s.add_argument("ids", nargs="*"); s.add_argument("--force", action="store_true")
     s = sub.add_parser("compare"); s.add_argument("id")
     sub.add_parser("decode"); sub.add_parser("split"); sub.add_parser("summary"); sub.add_parser("archive")
-    sub.add_parser("latency"); sub.add_parser("stages"); sub.add_parser("moebench"); sub.add_parser("moewidth"); sub.add_parser("fp8width")
+    sub.add_parser("latency"); sub.add_parser("stages"); sub.add_parser("rollouts"); sub.add_parser("moebench"); sub.add_parser("moewidth"); sub.add_parser("fp8width")
     sub.add_parser("ceiling")
     a = ap.parse_args()
-    {"plan": cmd_plan, "predict": cmd_predict, "compare": cmd_compare, "decode": cmd_decode, "latency": cmd_latency, "stages": cmd_stages, "moebench": cmd_moebench, "moewidth": cmd_moewidth, "fp8width": cmd_fp8width,
+    {"plan": cmd_plan, "predict": cmd_predict, "compare": cmd_compare, "decode": cmd_decode, "latency": cmd_latency, "stages": cmd_stages, "rollouts": cmd_rollouts, "moebench": cmd_moebench, "moewidth": cmd_moewidth, "fp8width": cmd_fp8width,
      "ceiling": cmd_ceiling,
      "split": cmd_split, "summary": cmd_summary, "archive": cmd_archive}[a.cmd](a)
