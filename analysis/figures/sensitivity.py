@@ -1,7 +1,7 @@
 """
 Section 4 -- how far the maximum RL compute moves when the threat model's assumptions do: one at a time,
 all together, and drawn at random (Monte Carlo), at the full stock (4a) and across GPU stocks (4b); then
-grouped by stage of the RL step (4c) and by what a policy could target (4d).
+grouped by stage of the RL step (4c).
 
 Every point uses the full batch, so a budget is reachable exactly when the maximum exceeds it.
 """
@@ -22,14 +22,14 @@ DRAWS = 240                                            # Monte Carlo draws per s
 BAND_DRAWS = 80                                        # ... and per stock in 4b
 BAND_STOCKS = (1_000, 3_000, 10_000, 30_000, 100_000, 300_000, 1_500_000)
 
-# The tested range of each input. The first four scale the config's own value; the rest replace it.
+# The tested range of each input. The first three scale the config's own value; the rest replace it.
 RANGES = {
-    "mfu": (0.5, 1.0, "lin"), "hbm": (0.85, 1.0, "lin"), "decode": (0.5, 1.0, "lin"), "link": (0.70, 1.0, "lin"),
+    "mfu": (0.5, 1.0, "lin"), "hbm": (0.85, 1.0, "lin"), "decode": (0.5, 1.0, "lin"),
     "weight_comp": (4, 80, "log"), "grad_comp": (50, 150, "log"), "staleness": (1, 16, "log"),
     "fp8": (0, 1, "coin"), "spec_dec": (0, 1, "coin"),
     "er": (10_000, 50_000, "log"), "omega": (1.0, 3.0, "lin"),
 }
-EFFICIENCIES = ("mfu", "hbm", "decode", "link")
+EFFICIENCIES = ("mfu", "hbm", "decode")
 METHODS = ("weight_comp", "grad_comp", "staleness", "fp8", "spec_dec")
 WORKLOAD = ("er", "omega")
 SETS = {"Efficiencies": EFFICIENCIES, "+ evader's methods": EFFICIENCIES + METHODS,
@@ -42,7 +42,6 @@ ONE_AT_A_TIME = (
     ("MFU: halved", dict(mfu=0.5), None),
     ("Usable HBM: 85%", dict(hbm=0.85), None),
     ("Decoding speed: 0.5\u00d7 / 2\u00d7", dict(decode=0.5), dict(spec_dec=1)),
-    ("Link utilisation: 70%", dict(link=0.70), None),
     ("Weight compression: 4\u00d7 / 80\u00d7", dict(weight_comp=4), dict(weight_comp=80)),
     ("Gradient compression: 50\u00d7", dict(grad_comp=50), None),
     ("Maximum staleness: 1 / 16", dict(staleness=1), dict(staleness=16)),
@@ -52,18 +51,12 @@ WORKLOADS = (("Response length: 10k / 50k", dict(er=10_000), dict(er=50_000)),
              ("Oversampling ratio: 1 / 3", dict(omega=1.0), dict(omega=3.0)))
 
 # Grouped assumptions, (label, pessimistic, optimistic). "mfu_train" and "mfu_inf" split "mfu" by stage.
-STAGES = (                                             # the stages of T_step in the paper's Methodology
+STAGES = (                                             # in the order of the paper's Section 4.4
+    ("Weight compression", dict(weight_comp=4), dict(weight_comp=80)),
+    ("Maximum staleness", dict(staleness=1), dict(staleness=16)),
     ("Rollout generation", dict(mfu_inf=0.5, hbm=0.85, decode=0.5), dict(fp8=1, spec_dec=1)),
     ("Weight update", dict(mfu_train=0.5), None),
-    ("Weight broadcast", dict(weight_comp=4, link=0.70), dict(weight_comp=80)),
     ("Gradient synchronisation", dict(grad_comp=50), None),
-    ("Maximum staleness", dict(staleness=1), dict(staleness=16)),
-    ("All together", PESSIMISTIC, OPTIMISTIC),
-)
-POLICY_TARGETS = (
-    ("Chips", dict(mfu=0.5, hbm=0.85, decode=0.5), None),
-    ("Network", dict(link=0.70), None),
-    ("Evader's algorithms", dict(weight_comp=4, grad_comp=50, staleness=1), OPTIMISTIC),
     ("All together", PESSIMISTIC, OPTIMISTIC),
 )
 
@@ -80,8 +73,6 @@ def config(opts, **v):
             out[stage] = getattr(c, stage) * v[stage]
     if "hbm" in v:
         out["hbm_mult"] = c.hbm_mult * v["hbm"]
-    if "link" in v:
-        out["wan_mbps"] = c.wan_mbps * v["link"]
     decode = c.inf_bw_mult * v.get("decode", 1.0)
     if v.get("spec_dec"):                              # speculative decoding: 2x the decoding speed
         decode *= 2
@@ -182,37 +173,24 @@ def sensitivity_stock(opts):
 
 
 def _describe(v):
-    """The changed inputs as text for the data table: 'weight_comp=4, link=0.7'."""
+    """The changed inputs as text for the data table: 'mfu_inf=0.5, hbm=0.85'."""
     return ", ".join(f"{k}={x:g}" for k, x in v.items())
 
 
-def _grouped(fig_id, title, opts, groups, caption):
+@register("sensitivity_stages", "4")
+def sensitivity_stages(opts):
     base = config(opts)
     rows = []
-    for label, pess, opt in (("Default", {}, None),) + groups:
+    for label, pess, opt in (("Default", {}, None),) + STAGES:
         for side, v in (("Pessimistic", pess), ("Optimistic", opt)):
             if v is None:
                 continue
             m, g = max_compute(config(opts, **v), base.stock_gpus, WINDOW_D), min_gpus(config(opts, **v), WINDOW_D)
             rows.append(dict(row=label, side="" if label == "Default" else side, inputs=_describe(v), value=m["value"],
                              steps=m.get("steps"), gpus=g["value"] if g["status"] == "ok" else math.nan))
-    return Fig(fig_id, title, "panels", pd.DataFrame(rows), x="row", series="side", fmt="sci",
+    return Fig("4c", "Sensitivity by stage of the RL step", "panels", pd.DataFrame(rows), x="row", series="side", fmt="sci",
                xlabel=f"Maximum RL compute in {WINDOW_D} days", right_label=f"GPUs needed for the {BUDGET} budget",
-               labels=("Pessimistic", "Optimistic"), caption=caption)
-
-
-@register("sensitivity_stages", "4")
-def sensitivity_stages(opts):
-    return _grouped("4c", "Sensitivity by stage of the RL step", opts, STAGES,
-                    "Each row changes the assumptions of one stage (values in the data table). Losses in the two compute "
-                    "stages cost GPUs; a slower broadcast or lower staleness lowers the maximum. FP8 is counted under rollouts but "
-                    "also halves the broadcast; link utilisation is counted under the broadcast but also slows the "
-                    "gradient synchronisation. No bar or label: not tested in that direction.")
-
-
-@register("sensitivity_targets", "4")
-def sensitivity_targets(opts):
-    return _grouped("4d", "Sensitivity by what a policy could target", opts, POLICY_TARGETS,
-                    "The same assumptions grouped by who or what sets them: chips (MFU, HBM, decoding), network (link "
-                    "utilisation) and the evader's algorithms (compression, FP8, speculative decoding, staleness). Chips and "
-                    "network are tested only downwards. These are losses in efficiency, not the effect of a specific policy.")
+               labels=("Pessimistic", "Optimistic"),
+               caption="Each row changes the assumptions of one stage (values in the data table). Losses in the two compute "
+                       "stages cost GPUs; a slower broadcast or lower staleness lowers the maximum. FP8 is counted under "
+                       "rollouts but also halves the broadcast. No bar or label: not tested in that direction.")

@@ -6,11 +6,10 @@ Trainer / inference MFU & 40/30\% $\rightarrow$ 20/15\% & 2.6 & 38k & 5,296 & 13
 Usable HBM & 100\% $\rightarrow$ 85\% & 2.6 & 38k & 5,856 & 151k \\
 Decoding speed & 1 $\rightarrow$ 0.75$\times$ & 2.6 & 38k & 5,152 & 186k \\
  & 1 $\rightarrow$ 0.5$\times$ & 2.6 & 38k & 7,008 & 450k \\
-Link utilisation & 100\% $\rightarrow$ 70\% & 2.0 & 29k & 4,144 & -- \\
 Maximum staleness $k$ & 2 $\rightarrow$ 1 & 2.5 & 36k & 4,144 & -- \\
 Gradient compression & 150$\times$ $\rightarrow$ 50$\times$ & 2.6 & 38k & 4,144 & 105k \\
 Weight compression & 16$\times$ $\rightarrow$ 4$\times$ & 1.0 & 15k & 4,144 & -- \\
-\textbf{All of the above} &  & \textbf{0.46} & \textbf{7k} & \textbf{12k} & \textbf{--} \\
+\textbf{All of the above} &  & \textbf{0.65} & \textbf{10k} & \textbf{12k} & \textbf{--} \\
 \addlinespace
 \multicolumn{6}{@{}l}{\emph{Optimistic for the evader}} \\
 Speculative decoding & 2$\times$ faster rollouts & 3.1 & 46k & 2,720 & 68k \\
@@ -26,9 +25,9 @@ Oversampling ratio & 1.5 $\rightarrow$ 1 & 2.4 & 38k & 3,536 & -- \\
  & 1.5 $\rightarrow$ 3 & 3.3 & 38k & 5,568 & 167k \\
 \addlinespace
 \multicolumn{6}{@{}l}{\emph{Monte Carlo: median and 90\% range, or share of draws that reach the budget}} \\
-\multicolumn{2}{@{}l}{Efficiencies (MFU, HBM, decoding, link)} & 2.2 (1.9--2.6) & 33k (28--38k) & 100\% & 14\% \\
-\multicolumn{2}{@{}l}{\quad + compression, staleness, FP8, speculative} & 4.2 (1.3--8.5) & 62k (19--125k) & 100\% & 78\% \\
-\multicolumn{2}{@{}l}{\quad + workload} & 4.4 (1.4--14) & 59k (17--122k) & 100\% & 82\% \\
+\multicolumn{2}{@{}l}{Efficiencies (MFU, HBM, decoding)} & 2.6 (2.6--2.6) & 38k (38--38k) & 100\% & 100\% \\
+\multicolumn{2}{@{}l}{\quad + compression, staleness, FP8, speculative} & 5.0 (1.4--10) & 73k (21--149k) & 100\% & 85\% \\
+\multicolumn{2}{@{}l}{\quad + workload} & 5.6 (1.4--16) & 69k (20--144k) & 100\% & 85\% \\
 %%% END dense
 %%% BEGIN moe
 \textbf{Default} &  & \textbf{2.1} & \textbf{61k} & \textbf{12k} \\
@@ -38,11 +37,10 @@ Trainer / inference MFU & 40/30\% $\rightarrow$ 20/15\% & 2.1 & 61k & 13k \\
 Usable HBM & 100\% $\rightarrow$ 85\% & 2.1 & 61k & 13k \\
 Decoding speed & 1 $\rightarrow$ 0.75$\times$ & 2.1 & 60k & 15k \\
  & 1 $\rightarrow$ 0.5$\times$ & 2.1 & 59k & 24k \\
-Link utilisation & 100\% $\rightarrow$ 70\% & 1.5 & 43k & 20k \\
 Maximum staleness $k$ & 2 $\rightarrow$ 1 & 1.4 & 39k & 15k \\
 Gradient compression & 150$\times$ $\rightarrow$ 50$\times$ & 1.6 & 46k & 12k \\
 Weight compression & 16$\times$ $\rightarrow$ 4$\times$ & 0.64 & 18k & -- \\
-\textbf{All of the above} &  & \textbf{0.24} & \textbf{7k} & \textbf{--} \\
+\textbf{All of the above} &  & \textbf{0.34} & \textbf{10k} & \textbf{--} \\
 \addlinespace
 \multicolumn{5}{@{}l}{\emph{Optimistic for the evader}} \\
 Speculative decoding & 2$\times$ faster rollouts & 2.2 & 62k & 6,448 \\
@@ -58,9 +56,9 @@ Oversampling ratio & 1.5 $\rightarrow$ 1 & 2.0 & 61k & 9,312 \\
  & 1.5 $\rightarrow$ 3 & 2.7 & 60k & 18k \\
 \addlinespace
 \multicolumn{5}{@{}l}{\emph{Monte Carlo: median and 90\% range, or share of draws that reach the budget}} \\
-\multicolumn{2}{@{}l}{Efficiencies (MFU, HBM, decoding, link)} & 1.8 (1.5--2.1) & 52k (44--60k) & 100\% \\
-\multicolumn{2}{@{}l}{\quad + compression, staleness, FP8, speculative} & 2.5 (0.75--4.7) & 71k (22--134k) & 91\% \\
-\multicolumn{2}{@{}l}{\quad + workload} & 2.8 (0.83--10) & 71k (22--132k) & 90\% \\
+\multicolumn{2}{@{}l}{Efficiencies (MFU, HBM, decoding)} & 2.1 (2.1--2.1) & 60k (59--61k) & 100\% \\
+\multicolumn{2}{@{}l}{\quad + compression, staleness, FP8, speculative} & 2.9 (0.82--5.5) & 84k (23--157k) & 93\% \\
+\multicolumn{2}{@{}l}{\quad + workload} & 3.5 (0.79--11) & 84k (23--157k) & 92\% \\
 %%% END moe
 %%% BEGIN workloads
 \multicolumn{6}{@{}l}{\emph{Llama-3.1-405B (dense)}} \\

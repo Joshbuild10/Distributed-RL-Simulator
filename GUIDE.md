@@ -138,7 +138,7 @@ dashboard. Commit the regenerated `results/` with the code (the `--full` tests c
 ## Change the sensitivity ranges
 
 `analysis/figures/sensitivity.py`: `RANGES` holds the bounds of every input, `ONE_AT_A_TIME` and `WORKLOADS` the bars
-of 4a, `STAGES` and `POLICY_TARGETS` the groups of 4c and 4d, and `DRAWS` and `BAND_DRAWS` the Monte Carlo sizes. After any change to the model, the two charts re-solve about 1,300
+of 4a, `STAGES` the groups of 4c, and `DRAWS` and `BAND_DRAWS` the Monte Carlo sizes. After any change to the model, the two charts re-solve about 1,300
 points (under 30 seconds); an unchanged model reads them from `.cache/`. The paper's sensitivity tables come from
 `experiments/sensitivity/`.
 

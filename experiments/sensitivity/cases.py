@@ -30,14 +30,13 @@ W = 180 * 86400
 FP8 = dict(b_weights_inf=1, b_kv=1, inf_flop_mult=2)                       # hardware bound: 2x
 FP8_M = dict(b_weights_inf=1, b_kv=1, inf_flop_mult=1.5, inf_bw_mult=.75)   # measured: 1.5x (reads halve, x0.75)
 MOE = dict(model="Llama4-402B-A17B")
-PESS = dict(mfu_train=.2, mfu_inf=.15, hbm_mult=.85, inf_bw_mult=.5, wan_mbps=700., compression=4., grad_compression=50.)
+PESS = dict(mfu_train=.2, mfu_inf=.15, hbm_mult=.85, inf_bw_mult=.5, compression=4., grad_compression=50.)
 OPT = dict(FP8_M, inf_bw_mult=1.5, compression=80.)                        # FP8 (x0.75) with speculative decoding (x2)
 # The table and chart: every assumption alone, then together. Run for both models ("moe/" prefix).
 TABLE = {
  "default": ({}, 2),
  "mfu/pess": (dict(mfu_train=.2, mfu_inf=.15), 2), "hbm/pess": (dict(hbm_mult=.85), 2),
  "decode/0.75x": (dict(inf_bw_mult=.75), 2), "decode/pess 0.5x": (dict(inf_bw_mult=.5), 2), "decode/opt 2x": (dict(inf_bw_mult=2.), 2),
- "link/pess 70%": (dict(wan_mbps=700.), 2),
  "weight comp/pess 4x": (dict(compression=4.), 2), "weight comp/opt 80x": (dict(compression=80.), 2),
  "grad comp/pess 50x": (dict(grad_compression=50.), 2),
  "staleness/pess k=1": ({}, 1), "staleness/opt k=16": ({}, 16), "FP8/opt 1.5x": (FP8_M, 2),
@@ -51,7 +50,7 @@ EXTRA = {
  "FP8/measured decode low": (dict(FP8, inf_bw_mult=.41), 2), "staleness/k=6": ({}, 6), "staleness/k=8": ({}, 8),
  # joint changes by kind (dual_panel.py), and the k = 2 route to the gradient-sync cap
  "group/compute pess": (dict(mfu_train=.2, mfu_inf=.15, hbm_mult=.85, inf_bw_mult=.5), 2),
- "group/comms pess": (dict(wan_mbps=700., compression=4., grad_compression=50.), 2),
+ "group/comms pess": (dict(compression=4., grad_compression=50.), 2),
  "group/rollouts opt": (dict(FP8_M, inf_bw_mult=1.5), 2), "group/rollouts + 80x opt": (OPT, 2),
  "comp 80x": (dict(compression=80.), 2), "50k 80x": (dict(er=50_000., compression=80.), 2),
  "40k context + 10k": (dict(prompt_len=40_000, er=10_000.), 2), "40k context + 10k 80x": (dict(prompt_len=40_000, er=10_000., compression=80.), 2),

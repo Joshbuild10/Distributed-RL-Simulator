@@ -1,8 +1,0 @@
-row,side,inputs,value,steps,gpus
-Default,,,2.6067122740375768e+26,38352.65104808878,105152.0
-Chips,Pessimistic,"mfu=0.5, hbm=0.85, decode=0.5",2.5969998749936166e+26,38209.75217310254,594992.0
-Network,Pessimistic,link=0.7,1.984522088710256e+26,29198.34456744172,
-Evader's algorithms,Pessimistic,"weight_comp=4, grad_comp=50, staleness=1",6.522812879495448e+25,9597.037951249615,
-Evader's algorithms,Optimistic,"weight_comp=80, staleness=16, fp8=1, spec_dec=1",1.2163657389208715e+27,178964.32681242807,43456.0
-All together,Pessimistic,"mfu=0.5, hbm=0.85, decode=0.5, link=0.7, weight_comp=4, grad_comp=50, staleness=1",4.566391699235141e+25,6718.548461752091,
-All together,Optimistic,"weight_comp=80, staleness=16, fp8=1, spec_dec=1",1.2163657389208715e+27,178964.32681242807,43456.0

@@ -24,7 +24,7 @@ def share(rows, s, budget): v = pct(rows, s, "ceiling")[1]; return np.mean(v >= 
 
 TAB = [("Trainer / inference MFU", r"40/30\% $\rightarrow$ 20/15\%", "mfu/pess"), ("Usable HBM", r"100\% $\rightarrow$ 85\%", "hbm/pess"),
        ("Decoding speed", r"1 $\rightarrow$ 0.75$\times$", "decode/0.75x"), ("", r"1 $\rightarrow$ 0.5$\times$", "decode/pess 0.5x"),
-       ("Link utilisation", r"100\% $\rightarrow$ 70\%", "link/pess 70%"), ("Maximum staleness $k$", r"2 $\rightarrow$ 1", "staleness/pess k=1"),
+       ("Maximum staleness $k$", r"2 $\rightarrow$ 1", "staleness/pess k=1"),
        ("Gradient compression", r"150$\times$ $\rightarrow$ 50$\times$", "grad comp/pess 50x"), ("Weight compression", r"16$\times$ $\rightarrow$ 4$\times$", "weight comp/pess 4x"),
        ("All of the above", "", "joint/all pess"), None,
        ("Speculative decoding", r"2$\times$ faster rollouts", "decode/opt 2x"), ("FP8", r"1.5$\times$ faster rollouts", "FP8/opt 1.5x"),
@@ -45,7 +45,7 @@ def table(model):
     for a, b, c in (("Response length", r"20k $\rightarrow$ 10k", "length/10k"), ("", r"20k $\rightarrow$ 50k", "length/50k"),
                     ("Oversampling ratio", r"1.5 $\rightarrow$ 1", "omega/1"), ("", r"1.5 $\rightarrow$ 3", "omega/3")): line(a, b, c)
     sec(r"Monte Carlo: median and 90\% range, or share of draws that reach the budget")
-    for s, a in (("A", "Efficiencies (MFU, HBM, decoding, link)"), ("B", r"\quad + compression, staleness, FP8, speculative"), ("C", r"\quad + workload")):
+    for s, a in (("A", "Efficiencies (MFU, HBM, decoding)"), ("B", r"\quad + compression, staleness, FP8, speculative"), ("C", r"\quad + workload")):
         c, st = pct(rows, s, "ceiling")[0], pct(rows, s, "steps")[0]
         L.append(rf"\multicolumn{{2}}{{@{{}}l}}{{{a}}} & {num(c[2]/U)} ({num(c[0]/U)}--{num(c[4]/U)}) & {st[2]/1e3:.0f}k ({st[0]/1e3:.0f}--{st[4]/1e3:.0f}k) & "
                  + " & ".join(rf"{share(rows, s, float(x)):.0%}".replace("%", r"\%") for x, _ in cols) + r" \\")
@@ -65,7 +65,7 @@ def check_figure():
     """The dense cases must equal figure 4a's (results/tables/4a.csv): the two are computed by separate code."""
     fig = {r["row"]: r for r in csv.DictReader(open(ROOT / "results/tables/4a.csv", encoding="utf-8"))}
     pairs = [("MFU: halved", "lo", "mfu/pess"), ("Usable HBM: 85%", "lo", "hbm/pess"), ("Decoding speed: 0.5× / 2×", "lo", "decode/pess 0.5x"),
-             ("Decoding speed: 0.5× / 2×", "hi", "decode/opt 2x"), ("Link utilisation: 70%", "lo", "link/pess 70%"),
+             ("Decoding speed: 0.5× / 2×", "hi", "decode/opt 2x"),
              ("Weight compression: 4× / 80×", "lo", "weight comp/pess 4x"), ("Weight compression: 4× / 80×", "hi", "weight comp/opt 80x"),
              ("Gradient compression: 50×", "lo", "grad comp/pess 50x"), ("Maximum staleness: 1 / 16", "lo", "staleness/pess k=1"),
              ("Maximum staleness: 1 / 16", "hi", "staleness/opt k=16"), ("FP8: 1.5× faster rollouts", "hi", "FP8/opt 1.5x"),

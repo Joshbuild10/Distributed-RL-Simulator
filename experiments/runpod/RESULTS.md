@@ -1135,7 +1135,7 @@ paper's 5.21e26 needs speculative decoding as well (`analyse.py ceiling`).
 
 | item | default | measured | effect at k = 2 |
 |---|---|---|---|
-| link goodput | the full nominal link | not measured here; 0.72-0.88 in AuroraRL, ~0.7 in INTELLECT-2 | **the only item that lowers the headline:** 2.02-2.29e26, below Grok-4 scale |
+| link goodput | the full nominal link; the paper doesn't vary it, since it acts on broadcasts like lower weight compression, which it does | not measured here; 0.72-0.88 in AuroraRL, ~0.7 in INTELLECT-2 | **the only item that lowers the headline:** 2.02-2.29e26, below Grok-4 scale |
 | single-sequence decoding, 405B at TP16 | 17.8 ms per token | ~25 ms, or 30-35 ms if all-reduces across servers cost 2-3x: 0.5-0.8x the speed ([finding 7](#f7)) | ceiling unchanged; Grok-4 scale needs 181-450k GPUs instead of 105k |
 | speculative decoding | not used | 2.1-2.4x at batch 1, 1.9x at batch 8 ([finding 8](#f8)) | cancels the GPUs that slow decoding adds |
 | FP8 | not used (2x compute if turned on) | ~1.35-1.55x per stage at frontier width ([finding 9](#f9)): decoding 1.06-1.3x and KV cache 1.48x in small models, training 1.34-1.54x | 4.31-5.04e26 at measured decoding, against 5.21e26 as modelled |
@@ -1190,7 +1190,7 @@ Ranked by what each would change in the paper. At k = 2 the broadcast sets the c
 
 | # | experiment | what it settles | cost | value |
 |---|---|---|---|---|
-| 1 | **Weight broadcast over a real WAN:** two pods in different regions, 100+ GB, one stream against several, sustained for hours | link goodput, which decides whether the headline clears Grok-4 scale (needs > ~0.96) | <$20 | high, but published runs already bound it (0.7-0.88), so the paper can use a sensitivity row |
+| 1 | **Weight broadcast over a real WAN:** two pods in different regions, 100+ GB, one stream against several, sustained for hours | link goodput, which decides whether the headline clears Grok-4 scale (needs > ~0.96) | <$20 | high, but published runs already bound it (0.7-0.88), so the paper's 4-80x weight compression range covers it |
 | 2 | **Decoding across two nodes:** small-message `nccl-tests` all-reduce at TP8 and TP16, then 70B bf16 (or 405B FP8) at both, batch 1-16, with and without EAGLE-3; log power | GPUs for Grok-4 scale: 189k or 450k rests on the cross-node all-reduce cost, now an extrapolation ([finding 7](#f7)) | ~$150-250 | medium-high: GPU counts, not the ceiling |
 | 3 | **The version chain with a large broadcast:** `ks1` / `ks2` with a 5-10 s delay in the weight sync, plus one prompt x 4-8 samples at a 16k cap with max age 1 / 2 / 4 / 8 | the chain where the broadcast matters (≤1.2 s so far), and the gain beyond k = 2.5 | ~$15-30 | medium: the term behind the k = 2 label and the k sweep |
 | 4 | **Speculative decoding as the policy drifts:** a `ks`-style loop for ~200-300 steps with the draft frozen, logging acceptance at batch 1 / 8 / 16 (fix vLLM's metric names first, [§K3](#k3)) | whether the 2x survives RL without training the draft online | ~$20-40 | low-medium: one sensitivity row |

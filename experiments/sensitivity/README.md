@@ -1,6 +1,6 @@
 # Sensitivity of the maximum RL compute
 
-The data behind the paper's sensitivity tables. The charts are 4a to 4d of the main results
+The data behind the paper's sensitivity tables. The charts are 4a to 4c of the main results
 (`analysis/figures/sensitivity.py`), which also defines the tested ranges and the Monte Carlo.
 
 Everything uses the decentralised threat model at the full 65,536 batch, a 1.5M H100 stock and 180 days, so a budget is

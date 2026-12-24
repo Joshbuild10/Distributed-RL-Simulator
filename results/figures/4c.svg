@@ -6,7 +6,7 @@
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
     <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
-    <dc:date>2026-12-24T10:09:43.646212</dc:date>
+    <dc:date>2026-12-24T22:48:11.493510</dc:date>
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
@@ -40,70 +40,55 @@ z
    <g id="matplotlib.axis_1">
     <g id="xtick_1">
      <g id="line2d_1">
-      <path d="M 88.692671 148.37476 
-L 88.692671 33.11122 
-" clip-path="url(#p450359b18d)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
+      <path d="M 131.902915 148.37476 
+L 131.902915 33.11122 
+" clip-path="url(#p979e81f498)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
      </g>
      <g id="line2d_2">
       <defs>
-       <path id="m10eaffb43e" d="M 0 0 
+       <path id="m9195da8c24" d="M 0 0 
 L 0 3.5 
 " style="stroke: #5a6570; stroke-width: 0.6"/>
       </defs>
       <g>
-       <use xlink:href="#m10eaffb43e" x="88.692671" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
+       <use xlink:href="#m9195da8c24" x="131.902915" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
       </g>
      </g>
      <g id="text_1">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="88.692671" y="162.49376" transform="rotate(-0 88.692671 162.49376)">0.3</text>
+      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="131.902915" y="162.49376" transform="rotate(-0 131.902915 162.49376)">1</text>
      </g>
     </g>
     <g id="xtick_2">
      <g id="line2d_3">
-      <path d="M 144.73593 148.37476 
-L 144.73593 33.11122 
-" clip-path="url(#p450359b18d)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
+      <path d="M 187.652055 148.37476 
+L 187.652055 33.11122 
+" clip-path="url(#p979e81f498)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
      </g>
      <g id="line2d_4">
       <g>
-       <use xlink:href="#m10eaffb43e" x="144.73593" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
+       <use xlink:href="#m9195da8c24" x="187.652055" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
       </g>
      </g>
      <g id="text_2">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="144.73593" y="162.49376" transform="rotate(-0 144.73593 162.49376)">1</text>
+      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="187.652055" y="162.49376" transform="rotate(-0 187.652055 162.49376)">3</text>
      </g>
     </g>
     <g id="xtick_3">
      <g id="line2d_5">
-      <path d="M 195.874804 148.37476 
-L 195.874804 33.11122 
-" clip-path="url(#p450359b18d)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
+      <path d="M 248.747719 148.37476 
+L 248.747719 33.11122 
+" clip-path="url(#p979e81f498)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
      </g>
      <g id="line2d_6">
       <g>
-       <use xlink:href="#m10eaffb43e" x="195.874804" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
+       <use xlink:href="#m9195da8c24" x="248.747719" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
       </g>
      </g>
      <g id="text_3">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="195.874804" y="162.49376" transform="rotate(-0 195.874804 162.49376)">3</text>
+      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="248.747719" y="162.49376" transform="rotate(-0 248.747719 162.49376)">10</text>
      </g>
     </g>
-    <g id="xtick_4">
-     <g id="line2d_7">
-      <path d="M 251.918063 148.37476 
-L 251.918063 33.11122 
-" clip-path="url(#p450359b18d)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
-     </g>
-     <g id="line2d_8">
-      <g>
-       <use xlink:href="#m10eaffb43e" x="251.918063" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
-      </g>
-     </g>
-     <g id="text_4">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="251.918063" y="162.49376" transform="rotate(-0 251.918063 162.49376)">10</text>
-     </g>
-    </g>
-    <g id="text_5">
+    <g id="text_4">
      <!-- Maximum RL compute in 180 days ($10^{26}$ FLOP) -->
      <g style="fill: #1e2329" transform="translate(101.4875 176.07176)">
       <text>
@@ -155,97 +140,97 @@ L 251.918063 33.11122
    </g>
    <g id="matplotlib.axis_2">
     <g id="ytick_1">
-     <g id="line2d_9"/>
-     <g id="text_6">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="82.87024" y="47.825256" transform="rotate(-0 82.87024 47.825256)">Rollout generation</text>
+     <g id="line2d_7"/>
+     <g id="text_5">
+      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="82.87024" y="47.825256" transform="rotate(-0 82.87024 47.825256)">Weight compression</text>
      </g>
     </g>
     <g id="ytick_2">
-     <g id="line2d_10"/>
-     <g id="text_7">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="82.87024" y="66.41615" transform="rotate(-0 82.87024 66.41615)">Weight update</text>
+     <g id="line2d_8"/>
+     <g id="text_6">
+      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="82.87024" y="66.41615" transform="rotate(-0 82.87024 66.41615)">Maximum staleness</text>
      </g>
     </g>
     <g id="ytick_3">
-     <g id="line2d_11"/>
-     <g id="text_8">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="82.87024" y="85.007043" transform="rotate(-0 82.87024 85.007043)">Weight broadcast</text>
+     <g id="line2d_9"/>
+     <g id="text_7">
+      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="82.87024" y="85.007043" transform="rotate(-0 82.87024 85.007043)">Rollout generation</text>
      </g>
     </g>
     <g id="ytick_4">
-     <g id="line2d_12"/>
-     <g id="text_9">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="82.87024" y="103.597937" transform="rotate(-0 82.87024 103.597937)">Gradient synchronisation</text>
+     <g id="line2d_10"/>
+     <g id="text_8">
+      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="82.87024" y="103.597937" transform="rotate(-0 82.87024 103.597937)">Weight update</text>
      </g>
     </g>
     <g id="ytick_5">
-     <g id="line2d_13"/>
-     <g id="text_10">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="82.87024" y="122.18883" transform="rotate(-0 82.87024 122.18883)">Maximum staleness</text>
+     <g id="line2d_11"/>
+     <g id="text_9">
+      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="82.87024" y="122.18883" transform="rotate(-0 82.87024 122.18883)">Gradient synchronisation</text>
      </g>
     </g>
     <g id="ytick_6">
-     <g id="line2d_14"/>
-     <g id="text_11">
+     <g id="line2d_12"/>
+     <g id="text_10">
       <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="82.87024" y="140.779724" transform="rotate(-0 82.87024 140.779724)">All together</text>
      </g>
     </g>
    </g>
    <g id="patch_3">
-    <path d="M 189.333676 38.502579 
-L 221.541352 38.502579 
-L 221.541352 50.028933 
-L 189.333676 50.028933 
+    <path d="M 180.521231 38.502579 
+L 132.976754 38.502579 
+L 132.976754 50.028933 
+L 180.521231 50.028933 
 z
-" clip-path="url(#p450359b18d)" style="fill: #2d6e7c"/>
+" clip-path="url(#p979e81f498)" style="fill: #d7192d"/>
    </g>
    <g id="patch_4">
-    <path d="M 189.333676 75.684366 
-L 131.638664 75.684366 
-L 131.638664 87.21072 
-L 189.333676 87.21072 
+    <path d="M 180.521231 38.502579 
+L 221.934149 38.502579 
+L 221.934149 50.028933 
+L 180.521231 50.028933 
 z
-" clip-path="url(#p450359b18d)" style="fill: #d7192d"/>
+" clip-path="url(#p979e81f498)" style="fill: #2d6e7c"/>
    </g>
    <g id="patch_5">
-    <path d="M 189.333676 75.684366 
-L 227.321885 75.684366 
-L 227.321885 87.21072 
-L 189.333676 87.21072 
+    <path d="M 180.521231 57.093473 
+L 177.85348 57.093473 
+L 177.85348 68.619827 
+L 180.521231 68.619827 
 z
-" clip-path="url(#p450359b18d)" style="fill: #2d6e7c"/>
+" clip-path="url(#p979e81f498)" style="fill: #d7192d"/>
    </g>
    <g id="patch_6">
-    <path d="M 189.333676 112.866153 
-L 186.886538 112.866153 
-L 186.886538 124.392507 
-L 189.333676 124.392507 
+    <path d="M 180.521231 57.093473 
+L 258.687027 57.093473 
+L 258.687027 68.619827 
+L 180.521231 68.619827 
 z
-" clip-path="url(#p450359b18d)" style="fill: #d7192d"/>
+" clip-path="url(#p979e81f498)" style="fill: #2d6e7c"/>
    </g>
    <g id="patch_7">
-    <path d="M 189.333676 112.866153 
-L 261.035423 112.866153 
-L 261.035423 124.392507 
-L 189.333676 124.392507 
+    <path d="M 180.521231 75.684366 
+L 215.63249 75.684366 
+L 215.63249 87.21072 
+L 180.521231 87.21072 
 z
-" clip-path="url(#p450359b18d)" style="fill: #2d6e7c"/>
+" clip-path="url(#p979e81f498)" style="fill: #2d6e7c"/>
    </g>
    <g id="patch_8">
-    <path d="M 189.333676 131.457047 
-L 108.248255 131.457047 
-L 108.248255 142.983401 
-L 189.333676 142.983401 
+    <path d="M 180.521231 131.457047 
+L 110.220599 131.457047 
+L 110.220599 142.983401 
+L 180.521231 142.983401 
 z
-" clip-path="url(#p450359b18d)" style="fill: #d7192d"/>
+" clip-path="url(#p979e81f498)" style="fill: #d7192d"/>
    </g>
    <g id="patch_9">
-    <path d="M 189.333676 131.457047 
-L 261.035423 131.457047 
-L 261.035423 142.983401 
-L 189.333676 142.983401 
+    <path d="M 180.521231 131.457047 
+L 258.687027 131.457047 
+L 258.687027 142.983401 
+L 180.521231 142.983401 
 z
-" clip-path="url(#p450359b18d)" style="fill: #2d6e7c"/>
+" clip-path="url(#p979e81f498)" style="fill: #2d6e7c"/>
    </g>
    <g id="patch_10">
     <path d="M 86.37024 148.37476 
@@ -257,43 +242,43 @@ L 86.37024 33.11122
 L 287.08476 148.37476 
 " style="fill: none; stroke: #9aa3ab; stroke-width: 0.6; stroke-linejoin: miter; stroke-linecap: square"/>
    </g>
-   <g id="line2d_15">
-    <path d="M 189.333676 148.37476 
-L 189.333676 33.11122 
-" clip-path="url(#p450359b18d)" style="fill: none; stroke: #1e2329; stroke-width: 0.9; stroke-linecap: square"/>
+   <g id="line2d_13">
+    <path d="M 180.521231 148.37476 
+L 180.521231 33.11122 
+" clip-path="url(#p979e81f498)" style="fill: none; stroke: #1e2329; stroke-width: 0.9; stroke-linecap: square"/>
+   </g>
+   <g id="text_11">
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="180.521231" y="29.77222" transform="rotate(-0 180.521231 29.77222)">Default 2.6</text>
    </g>
    <g id="text_12">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="189.333676" y="29.77222" transform="rotate(-0 189.333676 29.77222)">Default 2.6</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="129.976754" y="46.901506" transform="rotate(-0 129.976754 46.901506)">1.0</text>
    </g>
    <g id="text_13">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="224.541352" y="46.901506" transform="rotate(-0 224.541352 46.901506)">5.2</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="224.934149" y="46.901506" transform="rotate(-0 224.934149 46.901506)">5.9</text>
    </g>
    <g id="text_14">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #d7192d" x="185.333676" y="46.901506" transform="rotate(-0 185.333676 46.901506)">no change</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="174.85348" y="65.4924" transform="rotate(-0 174.85348 65.4924)">2.5</text>
    </g>
    <g id="text_15">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #d7192d" x="185.333676" y="65.4924" transform="rotate(-0 185.333676 65.4924)">no change</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="261.687027" y="65.4924" transform="rotate(-0 261.687027 65.4924)">12</text>
    </g>
    <g id="text_16">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="128.638664" y="84.083293" transform="rotate(-0 128.638664 84.083293)">0.75</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="218.63249" y="84.083293" transform="rotate(-0 218.63249 84.083293)">5.2</text>
    </g>
    <g id="text_17">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="230.321885" y="84.083293" transform="rotate(-0 230.321885 84.083293)">5.9</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #d7192d" x="176.521231" y="84.083293" transform="rotate(-0 176.521231 84.083293)">no change</text>
    </g>
    <g id="text_18">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #d7192d" x="185.333676" y="102.674187" transform="rotate(-0 185.333676 102.674187)">no change</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #d7192d" x="176.521231" y="102.674187" transform="rotate(-0 176.521231 102.674187)">no change</text>
    </g>
    <g id="text_19">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="183.886538" y="121.26508" transform="rotate(-0 183.886538 121.26508)">2.5</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #d7192d" x="176.521231" y="121.26508" transform="rotate(-0 176.521231 121.26508)">no change</text>
    </g>
    <g id="text_20">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="264.035423" y="121.26508" transform="rotate(-0 264.035423 121.26508)">12</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="107.220599" y="139.855974" transform="rotate(-0 107.220599 139.855974)">0.65</text>
    </g>
    <g id="text_21">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="105.248255" y="139.855974" transform="rotate(-0 105.248255 139.855974)">0.46</text>
-   </g>
-   <g id="text_22">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="264.035423" y="139.855974" transform="rotate(-0 264.035423 139.855974)">12</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="261.687027" y="139.855974" transform="rotate(-0 261.687027 139.855974)">12</text>
    </g>
   </g>
   <g id="axes_2">
@@ -306,129 +291,129 @@ z
 " style="fill: #ffffff"/>
    </g>
    <g id="matplotlib.axis_3">
-    <g id="xtick_5">
-     <g id="line2d_16">
+    <g id="xtick_4">
+     <g id="line2d_14">
       <path d="M 329.474 148.37476 
 L 329.474 33.11122 
-" clip-path="url(#p1e081c8811)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
+" clip-path="url(#p2a22a74cab)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_15">
+      <g>
+       <use xlink:href="#m9195da8c24" x="329.474" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
+      </g>
+     </g>
+     <g id="text_22">
+      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="329.474" y="162.49376" transform="rotate(-0 329.474 162.49376)">50k</text>
+     </g>
+    </g>
+    <g id="xtick_5">
+     <g id="line2d_16">
+      <path d="M 370.803982 148.37476 
+L 370.803982 33.11122 
+" clip-path="url(#p2a22a74cab)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
      </g>
      <g id="line2d_17">
       <g>
-       <use xlink:href="#m10eaffb43e" x="329.474" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
+       <use xlink:href="#m9195da8c24" x="370.803982" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
       </g>
      </g>
      <g id="text_23">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="329.474" y="162.49376" transform="rotate(-0 329.474 162.49376)">50k</text>
+      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="370.803982" y="162.49376" transform="rotate(-0 370.803982 162.49376)">100k</text>
      </g>
     </g>
     <g id="xtick_6">
      <g id="line2d_18">
-      <path d="M 370.803982 148.37476 
-L 370.803982 33.11122 
-" clip-path="url(#p1e081c8811)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
+      <path d="M 412.133964 148.37476 
+L 412.133964 33.11122 
+" clip-path="url(#p2a22a74cab)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
      </g>
      <g id="line2d_19">
       <g>
-       <use xlink:href="#m10eaffb43e" x="370.803982" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
+       <use xlink:href="#m9195da8c24" x="412.133964" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
       </g>
      </g>
      <g id="text_24">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="370.803982" y="162.49376" transform="rotate(-0 370.803982 162.49376)">100k</text>
+      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="412.133964" y="162.49376" transform="rotate(-0 412.133964 162.49376)">200k</text>
      </g>
     </g>
     <g id="xtick_7">
      <g id="line2d_20">
-      <path d="M 412.133964 148.37476 
-L 412.133964 33.11122 
-" clip-path="url(#p1e081c8811)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
+      <path d="M 466.769228 148.37476 
+L 466.769228 33.11122 
+" clip-path="url(#p2a22a74cab)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
      </g>
      <g id="line2d_21">
       <g>
-       <use xlink:href="#m10eaffb43e" x="412.133964" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
+       <use xlink:href="#m9195da8c24" x="466.769228" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
       </g>
      </g>
      <g id="text_25">
-      <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="412.133964" y="162.49376" transform="rotate(-0 412.133964 162.49376)">200k</text>
-     </g>
-    </g>
-    <g id="xtick_8">
-     <g id="line2d_22">
-      <path d="M 466.769228 148.37476 
-L 466.769228 33.11122 
-" clip-path="url(#p1e081c8811)" style="fill: none; stroke: #e6e8eb; stroke-width: 0.6; stroke-linecap: square"/>
-     </g>
-     <g id="line2d_23">
-      <g>
-       <use xlink:href="#m10eaffb43e" x="466.769228" y="148.37476" style="fill: #5a6570; stroke: #5a6570; stroke-width: 0.6"/>
-      </g>
-     </g>
-     <g id="text_26">
       <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="466.769228" y="162.49376" transform="rotate(-0 466.769228 162.49376)">500k</text>
      </g>
     </g>
-    <g id="text_27">
+    <g id="text_26">
      <text style="font-weight: 600; font-size: 8px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="393.4425" y="176.07176" transform="rotate(-0 393.4425 176.07176)">GPUs needed for the Grok-4 budget</text>
     </g>
    </g>
    <g id="matplotlib.axis_4">
     <g id="ytick_7">
-     <g id="line2d_24"/>
+     <g id="line2d_22"/>
     </g>
     <g id="ytick_8">
-     <g id="line2d_25"/>
+     <g id="line2d_23"/>
     </g>
     <g id="ytick_9">
-     <g id="line2d_26"/>
+     <g id="line2d_24"/>
     </g>
     <g id="ytick_10">
-     <g id="line2d_27"/>
+     <g id="line2d_25"/>
     </g>
     <g id="ytick_11">
-     <g id="line2d_28"/>
+     <g id="line2d_26"/>
     </g>
     <g id="ytick_12">
-     <g id="line2d_29"/>
+     <g id="line2d_27"/>
     </g>
    </g>
    <g id="patch_13">
     <path d="M 373.799426 38.502579 
-L 460.431796 38.502579 
-L 460.431796 50.028933 
+L 493.79976 38.502579 
+L 493.79976 50.028933 
 L 373.799426 50.028933 
 z
-" clip-path="url(#p1e081c8811)" style="fill: #d7192d"/>
+" clip-path="url(#p2a22a74cab)" style="fill: #f2c4c8"/>
    </g>
    <g id="patch_14">
-    <path d="M 373.799426 38.502579 
-L 321.10994 38.502579 
-L 321.10994 50.028933 
-L 373.799426 50.028933 
-z
-" clip-path="url(#p1e081c8811)" style="fill: #2d6e7c"/>
-   </g>
-   <g id="patch_15">
     <path d="M 373.799426 57.093473 
-L 388.744103 57.093473 
-L 388.744103 68.619827 
+L 493.79976 57.093473 
+L 493.79976 68.619827 
 L 373.799426 68.619827 
 z
-" clip-path="url(#p1e081c8811)" style="fill: #d7192d"/>
+" clip-path="url(#p2a22a74cab)" style="fill: #f2c4c8"/>
+   </g>
+   <g id="patch_15">
+    <path d="M 373.799426 75.684366 
+L 460.431796 75.684366 
+L 460.431796 87.21072 
+L 373.799426 87.21072 
+z
+" clip-path="url(#p2a22a74cab)" style="fill: #d7192d"/>
    </g>
    <g id="patch_16">
     <path d="M 373.799426 75.684366 
-L 493.79976 75.684366 
-L 493.79976 87.21072 
+L 321.10994 75.684366 
+L 321.10994 87.21072 
 L 373.799426 87.21072 
 z
-" clip-path="url(#p1e081c8811)" style="fill: #f2c4c8"/>
+" clip-path="url(#p2a22a74cab)" style="fill: #2d6e7c"/>
    </g>
    <g id="patch_17">
-    <path d="M 373.799426 112.866153 
-L 493.79976 112.866153 
-L 493.79976 124.392507 
-L 373.799426 124.392507 
+    <path d="M 373.799426 94.27526 
+L 388.744103 94.27526 
+L 388.744103 105.801614 
+L 373.799426 105.801614 
 z
-" clip-path="url(#p1e081c8811)" style="fill: #f2c4c8"/>
+" clip-path="url(#p2a22a74cab)" style="fill: #d7192d"/>
    </g>
    <g id="patch_18">
     <path d="M 373.799426 131.457047 
@@ -436,7 +421,7 @@ L 493.79976 131.457047
 L 493.79976 142.983401 
 L 373.799426 142.983401 
 z
-" clip-path="url(#p1e081c8811)" style="fill: #f2c4c8"/>
+" clip-path="url(#p2a22a74cab)" style="fill: #f2c4c8"/>
    </g>
    <g id="patch_19">
     <path d="M 373.799426 131.457047 
@@ -444,7 +429,7 @@ L 321.10994 131.457047
 L 321.10994 142.983401 
 L 373.799426 142.983401 
 z
-" clip-path="url(#p1e081c8811)" style="fill: #2d6e7c"/>
+" clip-path="url(#p2a22a74cab)" style="fill: #2d6e7c"/>
    </g>
    <g id="patch_20">
     <path d="M 293.08524 148.37476 
@@ -456,42 +441,42 @@ L 293.08524 33.11122
 L 493.79976 148.37476 
 " style="fill: none; stroke: #9aa3ab; stroke-width: 0.6; stroke-linejoin: miter; stroke-linecap: square"/>
    </g>
-   <g id="line2d_30">
+   <g id="line2d_28">
     <path d="M 373.799426 148.37476 
 L 373.799426 33.11122 
-" clip-path="url(#p1e081c8811)" style="fill: none; stroke: #1e2329; stroke-width: 0.9; stroke-linecap: square"/>
+" clip-path="url(#p2a22a74cab)" style="fill: none; stroke: #1e2329; stroke-width: 0.9; stroke-linecap: square"/>
    </g>
-   <g id="text_28">
+   <g id="text_27">
     <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="373.799426" y="29.77222" transform="rotate(-0 373.799426 29.77222)">Default 105k</text>
    </g>
+   <g id="text_28">
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="433.799593" y="46.901506" transform="rotate(-0 433.799593 46.901506)">infeasible</text>
+   </g>
    <g id="text_29">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="463.431796" y="46.901506" transform="rotate(-0 463.431796 46.901506)">450k</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #2d6e7c" x="369.799426" y="46.901506" transform="rotate(-0 369.799426 46.901506)">no change</text>
    </g>
    <g id="text_30">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="318.10994" y="46.901506" transform="rotate(-0 318.10994 46.901506)">43k</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="433.799593" y="65.4924" transform="rotate(-0 433.799593 65.4924)">infeasible</text>
    </g>
    <g id="text_31">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="391.744103" y="65.4924" transform="rotate(-0 391.744103 65.4924)">135k</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #2d6e7c" x="369.799426" y="65.4924" transform="rotate(-0 369.799426 65.4924)">no change</text>
    </g>
    <g id="text_32">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="433.799593" y="84.083293" transform="rotate(-0 433.799593 84.083293)">infeasible</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="463.431796" y="84.083293" transform="rotate(-0 463.431796 84.083293)">450k</text>
    </g>
    <g id="text_33">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #2d6e7c" x="369.799426" y="84.083293" transform="rotate(-0 369.799426 84.083293)">no change</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="318.10994" y="84.083293" transform="rotate(-0 318.10994 84.083293)">43k</text>
    </g>
    <g id="text_34">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #d7192d" x="377.799426" y="102.674187" transform="rotate(-0 377.799426 102.674187)">no change</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="391.744103" y="102.674187" transform="rotate(-0 391.744103 102.674187)">135k</text>
    </g>
    <g id="text_35">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="433.799593" y="121.26508" transform="rotate(-0 433.799593 121.26508)">infeasible</text>
+    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: start; fill: #d7192d" x="377.799426" y="121.26508" transform="rotate(-0 377.799426 121.26508)">no change</text>
    </g>
    <g id="text_36">
-    <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #2d6e7c" x="369.799426" y="121.26508" transform="rotate(-0 369.799426 121.26508)">no change</text>
-   </g>
-   <g id="text_37">
     <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: middle; fill: #1e2329" x="433.799593" y="139.855974" transform="rotate(-0 433.799593 139.855974)">infeasible</text>
    </g>
-   <g id="text_38">
+   <g id="text_37">
     <text style="font-size: 6.5px; font-family: 'Commissioner'; text-anchor: end; fill: #1e2329" x="318.10994" y="139.855974" transform="rotate(-0 318.10994 139.855974)">43k</text>
    </g>
   </g>
@@ -504,7 +489,7 @@ L 6.3 8.519
 z
 " style="fill: #d7192d; stroke: #d7192d; stroke-linejoin: miter"/>
    </g>
-   <g id="text_39">
+   <g id="text_38">
     <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="19.6" y="13.419" transform="rotate(-0 19.6 13.419)">Pessimistic for the evader</text>
    </g>
    <g id="patch_23">
@@ -515,16 +500,16 @@ L 114.412813 8.519
 z
 " style="fill: #2d6e7c; stroke: #2d6e7c; stroke-linejoin: miter"/>
    </g>
-   <g id="text_40">
+   <g id="text_39">
     <text style="font-size: 7px; font-family: 'Commissioner'; text-anchor: start; fill: #1e2329" x="127.712812" y="13.419" transform="rotate(-0 127.712812 13.419)">Optimistic for the evader</text>
    </g>
   </g>
  </g>
  <defs>
-  <clipPath id="p450359b18d">
+  <clipPath id="p979e81f498">
    <rect x="86.37024" y="33.11122" width="200.71452" height="115.26354"/>
   </clipPath>
-  <clipPath id="p1e081c8811">
+  <clipPath id="p2a22a74cab">
    <rect x="293.08524" y="33.11122" width="200.71452" height="115.26354"/>
   </clipPath>
  </defs>
