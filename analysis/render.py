@@ -302,6 +302,33 @@ def _multiples(fig, axes, t, f):
              loc="outside upper left", ncols=2, frameon=False, handlelength=1.1)
 
 
+def _pairs(fig, ax, t):
+    """Predicted and published bars side by side on one linear axis, with the error above. The groups in
+    fig.series are named along the top and set apart by a small gap."""
+    rows = [fig.data[fig.data[fig.x] == x].iloc[0] for x in fig.categories()]
+    groups = list(dict.fromkeys(r[fig.series] for r in rows))
+    xs = [i + 0.35 * groups.index(r[fig.series]) for i, r in enumerate(rows)]
+    for x, r in zip(xs, rows):
+        for dx, v, role in ((-0.2, r["predicted"], "s1"), (0.2, r["published"], "s2")):
+            ax.bar(x + dx, v, 0.36, color=t[role], zorder=2)
+        ax.annotate(FORMATS["pct"]((r["predicted"] / r["published"] - 1) * 100), (x, max(r["predicted"], r["published"])),
+                    xytext=(0, 2), textcoords="offset points", ha="center", va="bottom", fontsize=6.4, color=t["fg"])
+    for g in groups:
+        at = [x for x, r in zip(xs, rows) if r[fig.series] == g]
+        ax.annotate(g, ((at[0] + at[-1]) / 2, 1.0), xycoords=("data", "axes fraction"), xytext=(0, 1),
+                    textcoords="offset points", ha="center", va="bottom", fontsize=6.6, color=t["muted"])
+    label = FORMATS[fig.fmt]
+    ax.set_ylim(0, 1.14 * max(max(r["predicted"], r["published"]) for r in rows))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: label(v) if v else "0"))
+    ax.set_xticks(xs, [fig.x_fmt(x) for x in fig.categories()], fontsize=6.6)
+    ax.set_xlim(-0.55, xs[-1] + 0.55)
+    ax.grid(axis="x", visible=False)
+    ax.set_xlabel(fig.xlabel)
+    ax.set_ylabel(fig.ylabel)
+    ax.figure.legend(handles=[Patch(color=t[role], label=name) for role, name in zip(("s1", "s2"), fig.labels)],
+                     loc="outside upper left", ncols=2, frameon=False, handlelength=1.1)
+
+
 GUIDE_STYLES = ((0, (4, 2)), (0, (1, 1.5)), (0, (6, 2, 1, 2)))
 
 
@@ -501,7 +528,8 @@ def _panels(fig, axes, t, f):
              loc="outside upper left", ncols=2, frameon=False, handlelength=1.1)
 
 
-_KINDS = {"bars": _bars, "heatmap": _heatmap, "tornado": _tornado, "hbars": _hbars, "lines": _lines, "ranges": _ranges}
+_KINDS = {"bars": _bars, "heatmap": _heatmap, "tornado": _tornado, "hbars": _hbars, "lines": _lines, "ranges": _ranges,
+          "pairs": _pairs}
 
 
 def _height(fig):
@@ -516,7 +544,7 @@ def _height(fig):
         return 0.26 * (n - 1) + 0.95
     if fig.kind == "ranges":
         return 0.2 * (n + 0.85 * (len(fig.series_values()) - 1)) + 0.95
-    return 2.35 if fig.kind == "multiples" else 2.9
+    return {"multiples": 2.35, "pairs": 2.25}.get(fig.kind, 2.9)
 
 
 def _figure(size):

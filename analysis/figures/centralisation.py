@@ -2,7 +2,7 @@
 Section 2.1 -- decentralised vs a centralised datacentre: what the WAN, the node size and the trainer's
 placement cost, holding everything else at the threat model.
 """
-from feasibility import MODELS, lag_splits, per_step_flop, with_cfg
+from feasibility import MODELS, lag_splits, per_step_flop, sites_power, with_cfg
 from model import simulate
 from specs import AlgoSpec
 from ..scenarios import TARGETS, scenario
@@ -15,6 +15,13 @@ STOCKS = (128, 1_024, 10_000, 100_000, 1_000_000)     # 64 GPUs cannot form two 
 NODE_SIZES = (16, 32, 64, 72, 128)
 NODE_STOCK = 1_500_000
 SETUPS = ("decentralised", "centralised")
+# 2o: the two evader tiers against a datacentre, as (variant, overrides). Unreported nodes are small enough not to
+# need declaring; a covert project only has to stay below the power a site can draw unnoticed.
+HIDDEN = "Hidden 72-GPU nodes"
+TIERS = {"Unreported 16-GPU nodes": ("decentralised", {}), HIDDEN: ("decentralised", dict(gpus_per_node=72)),
+         "Centralised, visible": ("centralised", {})}
+TIER_STOCKS = (4_000, 10_000, 100_000, 1_000_000)
+THRESHOLDS = (("MIRI limit", 1e23), ("EU AI Act", 1e25), ("SB 53", 1e26))     # MIRI: post-training runs
 
 
 def _node_label(n):
@@ -36,8 +43,8 @@ def _setups_max(fig_id, title, opts, extra=(), caption=""):
                caption=caption)
 
 
-CEN_NOTE = ("Centralised: 72-GPU NVL72 nodes, 1 Tbps fabric, up to 4-node tensor parallelism. "
-            "Decentralised: 16-GPU islands on 1 Gbps.")
+CEN_SETUP = "Centralised: 72-GPU NVL72 nodes, each with its own copy of the model, 1 Tbps fabric."
+CEN_NOTE = CEN_SETUP + " Decentralised: 16-GPU islands on 1 Gbps."
 
 
 @register("dec_vs_cen_min", "2.1")
@@ -48,9 +55,22 @@ def dec_vs_cen_min(opts):
 
 @register("dec_vs_cen_max", "2.1")
 def dec_vs_cen_max(opts):
-    return _setups_max("2o", "Decentralised vs centralised: maximum RL compute in 180 days", opts,
-                       caption=CEN_NOTE + " The decentralised ceiling is a per-step latency wall set by the 1 Gbps "
-                       "broadcast; compressing the weights further raises it until decode binds (2v).")
+    """One hidden site alone (all it can power, fast links inside), then each tier and a datacentre by stock."""
+    site = int(1 / sites_power(scenario(opts), 1)[0])               # GPUs a site can power below the limit
+
+    def point(p):
+        variant, over = ("centralised", {}) if p["stock"] == site else TIERS[p["setup"]]
+        return max_compute(scenario(opts, variant, **over), p["stock"], 180)
+
+    data = sweep({"stock": [site, *TIER_STOCKS], "setup": list(TIERS)}, point)
+    data = data[(data["stock"] != site) | (data["setup"] == HIDDEN)]
+    mw = scenario(opts).site_power_mw
+    return Fig("2o", "Maximum RL compute in 180 days by GPU stock and setup", "bars", data, x="stock", series="setup",
+               ylabel="RL compute (FLOP)", xlabel="GPU stock", fmt="sci", refs=THRESHOLDS,
+               x_fmt=lambda s: f"{s:,} GPUs\n(one hidden {mw:g} MW site)" if s == site else
+               (f"{s / 1e6:g}M" if s >= 1e6 else f"{s / 1e3:g}k"),
+               caption="Unreported: 16-GPU nodes on 1 Gbps. Hidden: 72-GPU nodes on 1 Gbps, in sites below the power "
+                       "authorities can detect. " + CEN_SETUP)
 
 
 @register("dec_vs_cen_min_4x", "2.1")

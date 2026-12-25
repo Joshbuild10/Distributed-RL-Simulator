@@ -22,7 +22,9 @@ REFERENCE_C_RL = 2.5e25                       # Grok-3 scale: the default when a
 # defaults. Variants are the levers the paper compares.
 VARIANTS = {
     "decentralised":      dict(gpus_per_node=16, wan_mbps=1_000, compression=16.0, inf_tp_max=1),
-    "centralised":        dict(gpus_per_node=72, wan_mbps=1_000_000, compression=16.0, inf_tp_max=4),
+    # One 72-GPU rack per model copy: tensor parallelism is not run across racks in practice (the network
+    # between them is slower than NVLink), and the model charges nothing for communication inside a copy.
+    "centralised":        dict(gpus_per_node=72, wan_mbps=1_000_000, compression=16.0, inf_tp_max=1),
     "centralised_fabric": dict(wan_mbps=1_000_000, compression=16.0),   # isolates node size from the WAN
     "broadcast_4x":       dict(compression=4.0),
     "colocated_trainer":  dict(train_distributed=False),

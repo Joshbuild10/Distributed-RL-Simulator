@@ -2,6 +2,7 @@
 Section 1 -- the analytic core against published runs: step times, residuals, and the trainer MFU the
 model would need to match each one.
 """
+import json
 from functools import lru_cache
 
 import pandas as pd
@@ -86,3 +87,26 @@ def validation_nemo(opts):
                caption="Off-policy GRPO rows of NVIDIA's published NeMo-RL performance tables (configurations from "
                        "the release's recipe files). The H100 FP8 DeepSeek-V3 row is omitted: it got slower in "
                        "v0.8 while every other row got faster.")
+
+
+OWN_RUNS = ("s4b-g2", "d4b", "s4b-g6", "s4b-g7", "d8b", "l8b", "d8b-2n", "d14b", "d32b-4n", "m30-4n", "m30-3n")
+
+
+@register("validation_own", "1")
+def validation_own(opts):
+    """Our RunPod runs (experiments/runpod): measured step times against predictions made here, from each run's
+    configuration and measured response lengths with the default efficiencies."""
+    from experiments.runpod import analyse, runs
+    rows = []
+    for i in OWN_RUNS:
+        run, c = runs.get(i), json.loads((analyse.DATA / i / "compare.json").read_text())
+        name = run.model.removeprefix("Qwen/Qwen3-") + (", 16k" if i == "l8b" else "")
+        rows.append(dict(anchor=f"{name}\n{run.gen_gpus} + {run.train_gpus}",
+                         group="MoE models" if analyse.SPECS[run.model].is_moe else "Dense models",
+                         predicted=analyse.sim(run, c["er"], c["cv"], prompt_len=c["prompt"])["t_step"],
+                         published=c["measured"]["t_step"]))
+    return Fig("1e", "Predicted vs measured step time in our own runs", "pairs", _cat(pd.DataFrame(rows), "anchor"),
+               x="anchor", series="group", ylabel="step time (s)", xlabel="Qwen3 model, and inference + trainer GPUs",
+               labels=("predicted", "measured"),
+               caption="Runs on H100s with NeMo-RL, capped at 4k tokens per response (16k in the sixth run). "
+                       "The labels give the error of each prediction.")

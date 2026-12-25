@@ -37,7 +37,7 @@ class Fig:
     refs: tuple = ()                         # [(label, y)] reference lines, labelled in the right margin
     ordinal: bool = False                    # series form an ordered sweep (uses the ordinal palette)
     inner: str = ""                          # bars: column of text written inside each bar
-    labels: tuple = ("predicted", "published")   # multiples: the two bars' legend labels
+    labels: tuple = ("predicted", "published")   # multiples, pairs: the two bars' legend labels
     x_fmt: Callable = str
     series_fmt: Callable = str
     caption: str = ""
@@ -101,7 +101,8 @@ SECTION_NOTES = {
            "the trainer's gradient all-reduce between its sites, and the broadcast to inference. (ii) The "
            "number of inference waves, set by the HBM a node pools. A datacentre relaxes both: 72-GPU NVL72 "
            "nodes on a ~1 Tbps fabric, against 16-GPU islands on 1 Gbps. Everything else is held fixed, so "
-           "the gap between paired bars is the decentralisation penalty. 2r/2s isolate node size. 2t/2u "
+           "the gap between paired bars is the decentralisation penalty. 2o adds what one hidden 1 MW site can "
+           "do alone, and a covert project's 72-GPU nodes. 2r/2s isolate node size. 2t/2u "
            "isolate trainer placement: at Rahman's 150x gradient compression the all-reduce hides under the "
            "broadcast; below ~2x the broadcast's compression it binds. An MoE pays both transfers on its "
            "total parameters but computes on its active ones, so it sits an order of magnitude lower.",
